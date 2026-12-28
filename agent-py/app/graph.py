@@ -16,6 +16,8 @@ from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
 from app import code_tools
+from app.tracing import Tracer, get_tracer
+
 from app.diff_parser import parse_and_trim_diff
 from app.llm import LLMClient, LLMResult
 from app.secret_redactor import redact_diff
@@ -205,7 +207,11 @@ EXPLORER_SYSTEM = (
 )
 
 
-def make_context_explorer_node(llm: LLMClient, max_tool_rounds: int = MAX_TOOL_ROUNDS):
+def make_context_explorer_node(
+    llm: LLMClient,
+    max_tool_rounds: int = MAX_TOOL_ROUNDS,
+    tracer: Tracer | None = None,
+):
     async def context_explorer(state: ReviewState) -> dict[str, Any]:
         workspace = state.get("workspace_path", "")
         context: list[dict[str, Any]] = list(state.get("context", []))
@@ -252,7 +258,18 @@ def make_context_explorer_node(llm: LLMClient, max_tool_rounds: int = MAX_TOOL_R
                 tool_result = json.dumps({"error": "工作区不可用"}, ensure_ascii=False)
             else:
                 try:
-                    tool_result = await asyncio.to_thread(_execute_tool, workspace, tool_name, arguments)
+                    active_tracer = tracer if tracer is not None else get_tracer()
+                    with active_tracer.span(
+                        f"tool.{tool_name}",
+                        as_type="tool",
+                        input=arguments,
+                        metadata={"round": rounds, "tool": tool_name},
+                    ) as tool_span:
+                        tool_result = await asyncio.to_thread(_execute_tool, workspace, tool_name, arguments)
+                        tool_span.update(
+                            output=tool_result[:MAX_TOOL_RESULT_CHARS],
+                            metadata={"round": rounds, "tool": tool_name},
+                        )
                 except Exception as exc:  # noqa: BLE001
                     tool_result = json.dumps({"error": str(exc)}, ensure_ascii=False)
             tool_result = tool_result[:MAX_TOOL_RESULT_CHARS]
@@ -395,18 +412,88 @@ def make_critic_filter_node(llm: LLMClient, confidence_threshold: float = 0.75):
 # ---------- 图构建与 Checkpoint ----------
 
 
+def _node_trace_input(name: str, state: dict[str, Any]) -> dict[str, Any]:
+    base: dict[str, Any] = {
+        "repo": state.get("repo_full_name", ""),
+        "pr": state.get("pr_number", 0),
+        "head_sha": state.get("head_sha", ""),
+    }
+    if name == "preprocess":
+        base["diff_chars"] = len(state.get("diff_text", "") or "")
+    elif name == "context_explorer":
+        base["context_entries"] = len(state.get("context", []) or [])
+        base["tool_rounds"] = state.get("tool_rounds", 0)
+    elif name == "draft_reviewer":
+        base["files"] = len(state.get("valid_right_lines", {}) or {})
+    elif name == "critic_filter":
+        base["draft_findings"] = len(state.get("draft_findings", []) or [])
+    return base
+
+
+def _node_trace_output(name: str, out: dict[str, Any]) -> dict[str, Any]:
+    if name == "preprocess":
+        return {
+            "files": len(out.get("valid_right_lines", {}) or {}),
+            "security_findings": len(out.get("security_findings", []) or []),
+            "skipped_summary": out.get("skipped_summary", ""),
+        }
+    if name == "context_explorer":
+        return {
+            "tool_rounds": out.get("tool_rounds", 0),
+            "context_entries": len(out.get("context", []) or []),
+            "token_usage": out.get("token_usage", {}),
+        }
+    if name == "draft_reviewer":
+        return {
+            "draft_findings": len(out.get("draft_findings", []) or []),
+            "summary": out.get("draft_summary", ""),
+        }
+    if name == "critic_filter":
+        return {
+            "final_findings": len(out.get("final_findings", []) or []),
+            "lgtm": out.get("lgtm"),
+            "summary": out.get("summary", ""),
+            "token_usage": out.get("token_usage", {}),
+        }
+    return {}
+
+
 def build_review_graph(
     llm: LLMClient,
     checkpointer: Any | None = None,
     max_tool_rounds: int = MAX_TOOL_ROUNDS,
     max_files: int = 15,
     confidence_threshold: float = 0.75,
+    tracer: Tracer | None = None,
 ):
+    active_tracer = tracer if tracer is not None else get_tracer()
+
+    def traced_node(name: str, fn: Any) -> Any:
+        async def wrapped(state: ReviewState) -> dict[str, Any]:
+            if not active_tracer.enabled:
+                return await fn(state)
+            with active_tracer.span(
+                f"node.{name}",
+                input=_node_trace_input(name, state),
+                metadata={"node": name},
+            ) as span:
+                out = await fn(state)
+                span.update(output=_node_trace_output(name, out), metadata={"node": name})
+                return out
+
+        return wrapped
+
     builder = StateGraph(ReviewState)
-    builder.add_node("preprocess", make_preprocess_node(max_files=max_files))
-    builder.add_node("context_explorer", make_context_explorer_node(llm, max_tool_rounds=max_tool_rounds))
-    builder.add_node("draft_reviewer", make_draft_reviewer_node(llm))
-    builder.add_node("critic_filter", make_critic_filter_node(llm, confidence_threshold=confidence_threshold))
+    builder.add_node("preprocess", traced_node("preprocess", make_preprocess_node(max_files=max_files)))
+    builder.add_node(
+        "context_explorer",
+        traced_node(
+            "context_explorer",
+            make_context_explorer_node(llm, max_tool_rounds=max_tool_rounds, tracer=active_tracer),
+        ),
+    )
+    builder.add_node("draft_reviewer", traced_node("draft_reviewer", make_draft_reviewer_node(llm)))
+    builder.add_node("critic_filter", traced_node("critic_filter", make_critic_filter_node(llm, confidence_threshold=confidence_threshold)))
 
     builder.add_edge(START, "preprocess")
     builder.add_edge("preprocess", "context_explorer")

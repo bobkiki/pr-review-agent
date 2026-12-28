@@ -1,0 +1,28 @@
+{
+  "mode": "sse",
+  "task_id": 2037,
+  "task_status": "COMPLETED",
+  "seed_events": 100,
+  "concurrency": 100,
+  "success": 100,
+  "errors": 0,
+  "first_event_latency": {
+    "count": 100,
+    "min_ms": 6.927,
+    "avg_ms": 23.484969999999997,
+    "p50_ms": 24.94,
+    "p95_ms": 36.554,
+    "p99_ms": 39.649,
+    "max_ms": 40.41
+  },
+  "total_latency": {
+    "count": 100,
+    "min_ms": 31.135,
+    "avg_ms": 37.29108000000001,
+    "p50_ms": 37.65,
+    "p95_ms": 40.485,
+    "p99_ms": 41.04,
+    "max_ms": 41.202
+  },
+  "avg_events_received": 102
+}

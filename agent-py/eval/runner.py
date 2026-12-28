@@ -25,6 +25,7 @@ if str(ROOT) not in sys.path:
 
 from app.graph import build_review_graph  # noqa: E402
 from app.llm import LLMClient  # noqa: E402
+from app.tracing import TracedLLMClient, get_tracer  # noqa: E402
 from eval.metrics import SampleMetrics, evaluate_predictions, summarize  # noqa: E402
 
 DEFAULT_DATASET = Path(__file__).resolve().parent / "dataset" / "samples.jsonl"
@@ -241,6 +242,8 @@ async def run_eval(
     cfg = config or EvalConfig()
     if cfg.limit and cfg.limit > 0:
         samples = samples[: cfg.limit]
+    tracer = get_tracer()
+    traced_llm: Any = TracedLLMClient(llm, tracer) if tracer.enabled else llm
 
     baseline_records: list[SampleMetrics] = []
     full_records: list[SampleMetrics] = []
@@ -257,7 +260,14 @@ async def run_eval(
             preds: list[dict[str, Any]] = []
             in_tok = out_tok = 0
             try:
-                preds, in_tok, out_tok = await run_baseline(sample, llm, model=cfg.model)
+                with tracer.trace(
+                    name="eval.baseline",
+                    input={"sample_id": sample.id, "repo": sample.repo},
+                    metadata={"mode": "baseline", "model": cfg.model or ""},
+                    session_id=sample.id,
+                    tags=["eval", "baseline"],
+                ):
+                    preds, in_tok, out_tok = await run_baseline(sample, traced_llm, model=cfg.model)
             except Exception as exc:  # noqa: BLE001
                 err = f"{type(exc).__name__}: {exc}"
             elapsed = time.perf_counter() - t0
@@ -278,10 +288,17 @@ async def run_eval(
             preds = []
             in_tok = out_tok = 0
             try:
-                with workspace_provider.checkout(sample) as ws:
-                    preds, in_tok, out_tok = await run_full_agent(
-                        sample, llm, ws, model=cfg.model, max_tool_rounds=cfg.max_tool_rounds
-                    )
+                with tracer.trace(
+                    name="eval.full_agent",
+                    input={"sample_id": sample.id, "repo": sample.repo},
+                    metadata={"mode": "full", "model": cfg.model or ""},
+                    session_id=sample.id,
+                    tags=["eval", "full_agent"],
+                ):
+                    with workspace_provider.checkout(sample) as ws:
+                        preds, in_tok, out_tok = await run_full_agent(
+                            sample, traced_llm, ws, model=cfg.model, max_tool_rounds=cfg.max_tool_rounds
+                        )
             except Exception as exc:  # noqa: BLE001
                 err = f"{type(exc).__name__}: {exc}"
             elapsed = time.perf_counter() - t0
@@ -303,6 +320,9 @@ async def run_eval(
         summary["baseline"] = summarize(baseline_records)
     if cfg.mode in ("both", "full"):
         summary["full"] = summarize(full_records)
+
+    if tracer.enabled:
+        tracer.flush()
 
     return EvalResult(
         generated_at=datetime.now().isoformat(timespec="seconds"),

@@ -1,0 +1,20 @@
+{
+  "mode": "webhook",
+  "requests": 500,
+  "concurrency": 50,
+  "total_sec": 0.225941917,
+  "rps": 2212.9581205598074,
+  "status_codes": {
+    "202": 500
+  },
+  "errors": 0,
+  "latency": {
+    "count": 500,
+    "min_ms": 10.321,
+    "avg_ms": 21.86782199999999,
+    "p50_ms": 16.741,
+    "p95_ms": 69.323,
+    "p99_ms": 79.983,
+    "max_ms": 82.432
+  }
+}

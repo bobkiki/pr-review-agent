@@ -19,6 +19,7 @@ import grpc
 
 from app.graph import build_review_graph, open_checkpointer
 from app.llm import LLMClient
+from app.tracing import TracedLLMClient, get_tracer
 from app.workspace import TempRepoWorkspace, WorkspaceConfig
 from reviewer.v1 import reviewer_pb2, reviewer_pb2_grpc
 
@@ -137,6 +138,7 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
 
     async def _real_stream(self, request, context):
         seq = 0
+        tracer = get_tracer()
 
         def make_event(payload_kwargs: dict) -> reviewer_pb2.ReviewEvent:
             nonlocal seq
@@ -165,6 +167,8 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                 model=request.model or env_model,
                 fallback_model=fallback,
             )
+
+        llm = TracedLLMClient(llm, tracer)
 
         # 2. 准备只读工作区（如上游未提供）与 Diff 文本
         ws_cm: TempRepoWorkspace | None = None
@@ -211,72 +215,109 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                 "sandbox_report": request.sandbox_report,
             }
 
-            graph = build_review_graph(llm, checkpointer=self._checkpointer)
-            thread_id = f"{request.repo_full_name}#{request.pr_number}#{request.head_sha}#{uuid.uuid4().hex[:8]}"
-            config = {"configurable": {"thread_id": thread_id}}
+            started = time.perf_counter()
+            with tracer.trace(
+                name="pr-review",
+                input={
+                    "repo": request.repo_full_name,
+                    "pr": request.pr_number,
+                    "head_sha": request.head_sha,
+                    "diff_chars": len(diff_text),
+                    "sandbox_report": bool(request.sandbox_report),
+                    "byok": bool(request.HasField("byok")),
+                },
+                metadata={
+                    "task_id": initial_state["task_id"],
+                    "repo": request.repo_full_name,
+                    "pr_number": request.pr_number,
+                    "head_sha": request.head_sha,
+                    "model": request.model or env_model,
+                },
+                session_id=f"{request.repo_full_name}#{request.pr_number}",
+                tags=["pr-review", "agent"],
+            ) as root_span:
+                try:
+                    graph = build_review_graph(llm, checkpointer=self._checkpointer, tracer=tracer)
+                    thread_id = f"{request.repo_full_name}#{request.pr_number}#{request.head_sha}#{uuid.uuid4().hex[:8]}"
+                    config = {"configurable": {"thread_id": thread_id}}
 
-            state: dict = dict(initial_state)
-            async for update in graph.astream(initial_state, config, stream_mode="updates"):
-                if context.cancelled():
-                    raise asyncio.CancelledError()
-                for node, delta in update.items():
-                    if not isinstance(delta, dict):
-                        continue
-                    state.update(delta)
-                    content = self._node_summary(node, delta)
-                    yield make_event({"thinking": reviewer_pb2.ThinkingStep(stage=node, content=content)})
-                    if node == "context_explorer":
-                        for entry in delta.get("context", []):
-                            yield make_event(
-                                {
-                                    "tool_call": reviewer_pb2.ToolCall(
-                                        call_id=f"round-{entry.get('round', 0)}",
-                                        tool_name=str(entry.get("tool", "")),
-                                        arguments_json=json.dumps(entry.get("arguments", {}), ensure_ascii=False),
+                    state: dict = dict(initial_state)
+                    async for update in graph.astream(initial_state, config, stream_mode="updates"):
+                        if context.cancelled():
+                            raise asyncio.CancelledError()
+                        for node, delta in update.items():
+                            if not isinstance(delta, dict):
+                                continue
+                            state.update(delta)
+                            content = self._node_summary(node, delta)
+                            yield make_event({"thinking": reviewer_pb2.ThinkingStep(stage=node, content=content)})
+                            if node == "context_explorer":
+                                for entry in delta.get("context", []):
+                                    yield make_event(
+                                        {
+                                            "tool_call": reviewer_pb2.ToolCall(
+                                                call_id=f"round-{entry.get('round', 0)}",
+                                                tool_name=str(entry.get("tool", "")),
+                                                arguments_json=json.dumps(entry.get("arguments", {}), ensure_ascii=False),
+                                            )
+                                        }
                                     )
-                                }
-                            )
 
-            final_findings = state.get("final_findings", [])
-            findings_proto = [
-                reviewer_pb2.ReviewFinding(
-                    file_path=f.get("file_path", ""),
-                    line=int(f.get("line", 0)),
-                    side=f.get("side", "RIGHT") or "RIGHT",
-                    severity=_severity_value(f.get("severity", "")),
-                    category=f.get("category", ""),
-                    title=f.get("title", ""),
-                    message=f.get("message", ""),
-                    suggestion=f.get("suggestion", ""),
-                    confidence=float(f.get("confidence", 0.0)),
-                )
-                for f in final_findings
-            ]
-            valid_lines_proto = {
-                path: reviewer_pb2.ValidLineSet(lines=[int(x) for x in lines])
-                for path, lines in (state.get("valid_right_lines") or {}).items()
-            }
-            yield make_event(
-                {
-                    "final_review": reviewer_pb2.FinalReview(
-                        summary=state.get("summary", ""),
-                        findings=findings_proto,
-                        lgtm=bool(state.get("lgtm", False)),
-                        valid_right_lines=valid_lines_proto,
+                    final_findings = state.get("final_findings", [])
+                    findings_proto = [
+                        reviewer_pb2.ReviewFinding(
+                            file_path=f.get("file_path", ""),
+                            line=int(f.get("line", 0)),
+                            side=f.get("side", "RIGHT") or "RIGHT",
+                            severity=_severity_value(f.get("severity", "")),
+                            category=f.get("category", ""),
+                            title=f.get("title", ""),
+                            message=f.get("message", ""),
+                            suggestion=f.get("suggestion", ""),
+                            confidence=float(f.get("confidence", 0.0)),
+                        )
+                        for f in final_findings
+                    ]
+                    valid_lines_proto = {
+                        path: reviewer_pb2.ValidLineSet(lines=[int(x) for x in lines])
+                        for path, lines in (state.get("valid_right_lines") or {}).items()
+                    }
+                    usage = state.get("token_usage") or {}
+                    root_span.update(
+                        output={
+                            "summary": state.get("summary", ""),
+                            "lgtm": bool(state.get("lgtm", False)),
+                            "findings_count": len(final_findings),
+                            "token_usage": usage,
+                        },
+                        metadata={
+                            "task_id": initial_state["task_id"],
+                            "duration_ms": round((time.perf_counter() - started) * 1000, 1),
+                        },
                     )
-                }
-            )
-            usage = state.get("token_usage") or {}
-            yield make_event(
-                {
-                    "token_usage": reviewer_pb2.TokenUsage(
-                        input_tokens=int(usage.get("input_tokens", 0)),
-                        output_tokens=int(usage.get("output_tokens", 0)),
-                        cost_cny=float(usage.get("cost_cny", 0.0)),
-                        model=str(usage.get("model", request.model or env_model)),
+                    root_span.score("findings_count", len(final_findings))
+                    yield make_event(
+                        {
+                            "final_review": reviewer_pb2.FinalReview(
+                                summary=state.get("summary", ""),
+                                findings=findings_proto,
+                                lgtm=bool(state.get("lgtm", False)),
+                                valid_right_lines=valid_lines_proto,
+                            )
+                        }
                     )
-                }
-            )
+                    yield make_event(
+                        {
+                            "token_usage": reviewer_pb2.TokenUsage(
+                                input_tokens=int(usage.get("input_tokens", 0)),
+                                output_tokens=int(usage.get("output_tokens", 0)),
+                                cost_cny=float(usage.get("cost_cny", 0.0)),
+                                model=str(usage.get("model", request.model or env_model)),
+                            )
+                        }
+                    )
+                finally:
+                    tracer.flush()
         finally:
             if ws_cm is not None:
                 await ws_cm.__aexit__(None, None, None)

@@ -1,0 +1,98 @@
+syntax = "proto3";
+
+package reviewer.v1;
+
+option go_package = "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1;reviewerv1";
+
+// Reviewer 是 Go 网关调用 Python Agent 引擎的跨语言契约。
+// StartReview 采用 Server Streaming：Python 侧持续推送推理事件，Go 侧实时转发到 SSE。
+service Reviewer {
+  rpc StartReview(StartReviewRequest) returns (stream ReviewEvent);
+}
+
+message StartReviewRequest {
+  string repo_full_name = 1; // 例如 bobkiki/pr-review-agent
+  int32 pr_number = 2;
+  string head_sha = 3;       // 本次待审查的 Commit
+  string base_sha = 4;       // 目标分支基线 Commit
+  string diff_path = 5;      // 预解析后的 Unified Diff 文件路径
+  string workspace_path = 6; // 只读临时 Git 工作区路径
+  string model = 7;          // 可选：覆盖默认模型
+  ByokCredential byok = 8;   // 可选：用户自带凭证，仅内存透传，不落库
+}
+
+message ByokCredential {
+  string api_key = 1;
+  string base_url = 2;
+}
+
+message ReviewEvent {
+  string event_id = 1;       // 单调递增，用于 SSE Last-Event-ID 断线补发
+  int64 ts_unix_ms = 2;
+  oneof payload {
+    ThinkingStep thinking = 10;
+    ToolCall tool_call = 11;
+    ToolResult tool_result = 12;
+    FinalReview final_review = 13;
+    TokenUsage token_usage = 14;
+    ReviewError error = 15;
+  }
+}
+
+message ThinkingStep {
+  string stage = 1;   // 例如 preprocess / context_explorer / draft_reviewer / critic
+  string content = 2;
+}
+
+message ToolCall {
+  string call_id = 1;
+  string tool_name = 2;
+  string arguments_json = 3;
+}
+
+message ToolResult {
+  string call_id = 1;
+  string tool_name = 2;
+  string result_json = 3;
+  bool is_error = 4;
+}
+
+message FinalReview {
+  string summary = 1;
+  repeated ReviewFinding findings = 2;
+  bool lgtm = 3; // 无实质缺陷时为 true
+}
+
+message ReviewFinding {
+  string file_path = 1;
+  int32 line = 2;          // 右侧（新文件）行号
+  string side = 3;         // RIGHT / LEFT
+  Severity severity = 4;
+  string category = 5;     // bug / concurrency / security / performance / ...
+  string title = 6;
+  string message = 7;
+  string suggestion = 8;   // 可一键采纳的 Suggested Change 代码
+  double confidence = 9;   // Critic 过滤后的置信度
+}
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_LOW = 2;
+  SEVERITY_MEDIUM = 3;
+  SEVERITY_HIGH = 4;
+  SEVERITY_CRITICAL = 5;
+}
+
+message TokenUsage {
+  int64 input_tokens = 1;
+  int64 output_tokens = 2;
+  double cost_cny = 3;
+  string model = 4;
+}
+
+message ReviewError {
+  string code = 1;
+  string message = 2;
+  bool retryable = 3;
+}

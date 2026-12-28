@@ -28,6 +28,32 @@ GitHub PR 智能审查与自动化排障 Agent。
 docker compose -f deploy/docker-compose.dev.yml up -d
 ```
 
+## M0.3 双栈流式链路验证
+
+```bash
+# 1. 生成 Go / Python gRPC 桩代码（需要 protoc、protoc-gen-go、protoc-gen-go-grpc）
+./scripts/gen_proto.sh
+
+# 2. 安装 Python 依赖（首次）
+cd agent-py && uv venv --python 3.12 .venv \
+  && uv pip install --python .venv/bin/python -r requirements.txt
+
+# 3. 一键验收（流式接收 + 跨语言取消）
+./scripts/verify_m03.sh
+```
+
+手动运行：
+
+```bash
+# 终端 A：启动 Python Agent 模拟服务
+cd agent-py && PYTHONPATH=gen .venv/bin/python server.py --port 50051
+
+# 终端 B：Go Client 正常接收
+go run ./cmd/hello-client --addr localhost:50051
+# 终端 B：收到 2 条后主动取消
+go run ./cmd/hello-client --addr localhost:50051 --cancel-after 2
+```
+
 ## 目录结构
 
 ```

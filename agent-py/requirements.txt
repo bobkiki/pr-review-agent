@@ -1,3 +1,7 @@
 grpcio==1.86.1
 grpcio-tools==1.86.1
 protobuf==7.37.1
+mcp==2.4.1
+tree-sitter==0.27.0
+tree-sitter-go==0.25.0
+tree-sitter-python==0.25.0

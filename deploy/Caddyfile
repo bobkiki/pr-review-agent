@@ -1,0 +1,25 @@
+{
+	admin off
+}
+
+# 仅暴露 443；本地演示默认使用 Caddy 内部 CA 自签证书（curl -k）。
+# 生产域名：将下方 `tls internal` 替换为 `tls {$ACME_EMAIL}`（或挂载正式证书），
+# 并确保域名 A 记录指向服务器；如需 ACME HTTP-01 可临时开放 80 或改用 DNS-01。
+{$SITE_ADDRESS:localhost} {
+	tls internal
+
+	encode gzip zstd
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	reverse_proxy gateway:8080 {
+		# SSE 长连接禁用响应缓冲，保证事件实时下发
+		flush_interval -1
+	}
+}

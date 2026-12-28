@@ -1,0 +1,167 @@
+name: pr-review-agent-prod
+
+# 生产/演示部署：
+# - 仅 Caddy 对外发布 443 端口（HTTPS 反向代理 + 静态资源/SSE 透传）
+# - PostgreSQL、Redis 仅接入 internal: true 私有网络，无任何宿主机端口映射
+# - agent-py 主网络为 internal（访问 PG/Redis 全部走内网），另挂 egress 仅用于出站调用 LLM API；
+#   若部署在完全内网环境，可移除 egress 并将 LLM_BASE_URL 指向内网 vLLM/Ollama
+# - gateway 同时接入 edge（供 Caddy 反代）与 internal（访问 PG/Redis/Agent）
+# 启动：
+#   cp deploy/.env.prod.example deploy/.env.prod && edit deploy/.env.prod
+#   docker compose -f deploy/docker-compose.prod.yml --env-file deploy/.env.prod up -d --build
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    container_name: pr-review-caddy
+    restart: unless-stopped
+    ports:
+      - "443:443"
+    environment:
+      SITE_ADDRESS: ${SITE_ADDRESS:-localhost}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    networks:
+      - edge
+    depends_on:
+      gateway:
+        condition: service_healthy
+
+  gateway:
+    build:
+      context: ..
+      dockerfile: gateway-go/Dockerfile
+      args:
+        GOPROXY: ${GOPROXY:-https://goproxy.cn,direct}
+    container_name: pr-review-gateway
+    restart: unless-stopped
+    environment:
+      HTTP_ADDR: ":8080"
+      WEB_DIR: /app/web
+      POSTGRES_DSN: postgres://${POSTGRES_USER:-pr_review}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-pr_review}?sslmode=disable
+      REDIS_ADDR: redis:6379
+      AGENT_GRPC_ADDR: agent-py:50051
+      GITHUB_WEBHOOK_SECRET: ${GITHUB_WEBHOOK_SECRET:?GITHUB_WEBHOOK_SECRET is required}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GITHUB_API_BASE: ${GITHUB_API_BASE:-https://api.github.com}
+      GIT_REPO_BASE_URL: ${GIT_REPO_BASE_URL:-}
+      ADMIN_TOKEN: ${ADMIN_TOKEN:-}
+      WORKER_COUNT: ${WORKER_COUNT:-4}
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      DAILY_BUDGET_CNY: ${DAILY_BUDGET_CNY:-3}
+      RATE_LIMIT_CAPACITY: ${RATE_LIMIT_CAPACITY:-200000}
+      RATE_LIMIT_REFILL_PER_SEC: ${RATE_LIMIT_REFILL_PER_SEC:-1000}
+      TASK_TOKEN_COST: ${TASK_TOKEN_COST:-20000}
+      INPUT_PRICE_PER_MILLION: ${INPUT_PRICE_PER_MILLION:-2}
+      OUTPUT_PRICE_PER_MILLION: ${OUTPUT_PRICE_PER_MILLION:-8}
+      SANDBOX_ENABLED: ${SANDBOX_ENABLED:-false}
+      SANDBOX_GO_IMAGE: ${SANDBOX_GO_IMAGE:-golang:1.23-alpine}
+      SANDBOX_PY_IMAGE: ${SANDBOX_PY_IMAGE:-python:3.12-alpine}
+      SANDBOX_GO_CMD: ${SANDBOX_GO_CMD:-go test ./...}
+      SANDBOX_PY_CMD: ${SANDBOX_PY_CMD:-python -m pytest -q}
+      SANDBOX_TIMEOUT_SECONDS: ${SANDBOX_TIMEOUT_SECONDS:-60}
+    networks:
+      - edge
+      - internal
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      agent-py:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:8080/healthz"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 5s
+
+  agent-py:
+    build:
+      context: ../agent-py
+      dockerfile: Dockerfile
+      args:
+        PIP_INDEX_URL: ${PIP_INDEX_URL:-https://pypi.org/simple}
+        APT_MIRROR: ${APT_MIRROR:-deb.debian.org}
+    container_name: pr-review-agent-py
+    restart: unless-stopped
+    environment:
+      POSTGRES_DSN: postgres://${POSTGRES_USER:-pr_review}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}@postgres:5432/${POSTGRES_DB:-pr_review}?sslmode=disable
+      LLM_API_KEY: ${LLM_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_FALLBACK_MODEL: ${LLM_FALLBACK_MODEL:-}
+      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      GIT_REPO_BASE_URL: ${GIT_REPO_BASE_URL:-}
+      PR_REVIEW_WORKSPACE_ROOT: /tmp/pr-review-workspaces
+      PR_REVIEW_MOCK: ${PR_REVIEW_MOCK:-0}
+      LANGFUSE_PUBLIC_KEY: ${LANGFUSE_PUBLIC_KEY:-}
+      LANGFUSE_SECRET_KEY: ${LANGFUSE_SECRET_KEY:-}
+      LANGFUSE_HOST: ${LANGFUSE_HOST:-https://cloud.langfuse.com}
+      LANGFUSE_ENVIRONMENT: ${LANGFUSE_ENVIRONMENT:-production}
+    networks:
+      - internal
+      - egress
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; s=socket.create_connection(('127.0.0.1', 50051), 2); s.close()"]
+      interval: 10s
+      timeout: 3s
+      retries: 10
+      start_period: 15s
+
+  postgres:
+    image: postgres:16-alpine
+    container_name: pr-review-postgres-prod
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pr_review}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
+      POSTGRES_DB: ${POSTGRES_DB:-pr_review}
+    volumes:
+      - pg_prod_data:/var/lib/postgresql/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pr_review} -d ${POSTGRES_DB:-pr_review}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: pr-review-redis-prod
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_prod_data:/data
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+volumes:
+  caddy_data:
+  caddy_config:
+  pg_prod_data:
+  redis_prod_data:
+
+networks:
+  # 仅 Caddy 与网关接入，用于 HTTPS 反向代理
+  edge:
+    driver: bridge
+  # 内部私有网络：PostgreSQL / Redis 只在此网络，无外网出口
+  internal:
+    driver: bridge
+    internal: true
+  # 仅 agent-py 接入的出站网络（用于调用外部 LLM API），不发布任何端口
+  egress:
+    driver: bridge

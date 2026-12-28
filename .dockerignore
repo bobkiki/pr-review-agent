@@ -1,0 +1,13 @@
+.git
+.gitignore
+.githooks
+agent-py/.venv
+agent-py/eval/.cache
+agent-py/eval/results
+agent-py/**/__pycache__
+gateway-go/bin
+**/*.pyc
+.env
+.env.*
+deploy/.env.prod
+docs

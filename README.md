@@ -15,6 +15,7 @@ GitHub PR 智能审查与自动化排障 Agent。
 - [任务清单](docs/task_list.md)
 - [离线评测说明](agent-py/eval/README.md)
 - [网关压测报告](docs/benchmark.md)
+- [生产部署说明](deploy/README.md)
 
 ## 开发环境要求
 

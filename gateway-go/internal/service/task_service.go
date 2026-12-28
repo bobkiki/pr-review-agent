@@ -12,6 +12,7 @@ import (
 
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/model"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/queue"
 )
 
 const deliveryKeyPrefix = "webhook:delivery:"
@@ -63,20 +64,50 @@ func (s *TaskService) HandlePullRequest(ctx context.Context, deliveryID string, 
 		_ = s.rdb.Del(ctx, deliveryKeyPrefix+deliveryID).Err()
 		return nil, false, fmt.Errorf("创建审查任务失败: %w", err)
 	}
+
+	// 仅 PENDING 任务入队；PENDING_APPROVAL 需等待 /review 审批放行
+	if status == model.TaskPending {
+		if err := queue.Enqueue(ctx, s.rdb, task.ID); err != nil {
+			_ = s.db.WithContext(ctx).Unscoped().Delete(task).Error
+			_ = s.rdb.Del(ctx, deliveryKeyPrefix+deliveryID).Err()
+			return nil, false, err
+		}
+	}
 	return task, false, nil
 }
 
-// ApprovePending 将指定 PR 的待审批任务放行为 PENDING。
+// ApprovePending 将指定 PR 的待审批任务放行为 PENDING 并重新入队。
 func (s *TaskService) ApprovePending(ctx context.Context, repoFullName string, prNumber int) (int64, error) {
-	res := s.db.WithContext(ctx).
-		Model(&model.ReviewTask{}).
+	var tasks []model.ReviewTask
+	if err := s.db.WithContext(ctx).
 		Where("repo_full_name = ? AND pr_number = ? AND status = ?", repoFullName, prNumber, model.TaskPendingApproval).
-		Update("status", model.TaskPending)
-	if res.Error != nil {
-		if errors.Is(res.Error, gorm.ErrRecordNotFound) {
+		Find(&tasks).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return 0, nil
 		}
-		return 0, fmt.Errorf("审批任务失败: %w", res.Error)
+		return 0, fmt.Errorf("查询待审批任务失败: %w", err)
 	}
-	return res.RowsAffected, nil
+
+	var approved int64
+	for _, task := range tasks {
+		res := s.db.WithContext(ctx).
+			Model(&model.ReviewTask{}).
+			Where("id = ? AND status = ?", task.ID, model.TaskPendingApproval).
+			Update("status", model.TaskPending)
+		if res.Error != nil {
+			return approved, fmt.Errorf("审批任务失败: %w", res.Error)
+		}
+		if res.RowsAffected == 0 {
+			continue
+		}
+		if err := queue.Enqueue(ctx, s.rdb, task.ID); err != nil {
+			// 入队失败则回滚状态，保留审批后可重试的机会
+			_ = s.db.WithContext(ctx).Model(&model.ReviewTask{}).
+				Where("id = ?", task.ID).
+				Update("status", model.TaskPendingApproval).Error
+			return approved, err
+		}
+		approved++
+	}
+	return approved, nil
 }

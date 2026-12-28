@@ -31,6 +31,21 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 cd gateway-go && go run ./cmd/migrate
 ```
 
+## 运行网关（M1）
+
+```bash
+# 终端 A：启动 Python Agent 模拟服务
+cd agent-py && PYTHONPATH=gen .venv/bin/python server.py --port 50051
+
+# 终端 B：启动 Go 网关（HTTP + Redis Stream Worker 池）
+cd gateway-go && GITHUB_WEBHOOK_SECRET=change-me WORKER_COUNT=4 go run ./cmd/gateway
+```
+
+网关接口：
+
+- `POST /api/v1/webhooks/github`：GitHub Webhook（HMAC-SHA256 验签 + Delivery 幂等）
+- `GET /healthz`：健康检查
+
 ## M0.3 双栈流式链路验证
 
 ```bash

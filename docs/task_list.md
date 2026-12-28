@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3 全部完成；M4.1–M4.3 完成（离线 Eval + Langfuse Trace + 压测 + 生产级内网收敛部署并实测 HTTPS/SSE 链路）。下一步：M4.4。
+> **当前进度（2026-12-28）**：M0–M4 全部任务完成。MVP 闭环、SSE/限流/沙箱/控制台、49 条真实历史 Bug 离线 Eval 流水线、Langfuse Trace、网关压测（2,213 RPS / 200 并发 SSE）与生产级内网收敛部署均已落地并验证。交付物：README、简历双版本、面试复盘、演示脚本。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -118,7 +118,7 @@ flowchart LR
   - 接入 Langfuse 记录完整推理调用链；使用压测工具测试 Go 网关在突发 Webhook 洪峰与百级并发 SSE 连接下的响应延迟与内存占用，固化为简历性能指标。
 - [x] **4.3 生产级内网收敛部署（可选上云或本地完整演示包）**
   - 编写生产 `docker-compose.prod.yml`：配置 Caddy/Nginx 仅暴露 `443` 端口，将 Postgres、Redis、`agent-py` 全部置于 `internal: true` 私有网络。
-- [ ] **4.4 交付物包装与面试高频追问复盘**
+- [x] **4.4 交付物包装与面试高频追问复盘**
   - 编写高质量项目 `README.md`（架构图、真实 PR 抓 Bug 截图/GIF、Eval 评测对比数据表）。
   - 提炼简历项目经历描述（分别针对“后端开发岗”与“AI 应用开发岗”定制两个侧重版本）并完成核心八股串讲。
 

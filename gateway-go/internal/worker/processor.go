@@ -217,20 +217,33 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 
 	// 校验行号并回写 GitHub（未配置 token 时跳过；游客 BYOK 隔离演示任务仅在观测台展示，不代发 GitHub PR 评论）
 	if p.poster != nil && task.EventType != "manual_byok" {
-		postRes, flags, postErr := p.poster.Post(execCtx, &task, out.summary, out.lgtm, out.findings, out.validLines)
-		if postErr != nil {
-			slog.Warn("回写 GitHub Review 失败", "task_no", task.TaskNo, "error", postErr)
-		} else if !postRes.Skipped {
-			slog.Info("已回写 GitHub Review",
-				"task_no", task.TaskNo,
-				"inline", postRes.InlineCount,
-				"downgraded", postRes.DowngradedCount,
-				"fallback", postRes.Fallback,
-			)
+		skipPost := false
+		if p.gh != nil {
+			// 回写前校验 PR 最新状态，已关闭/已合并的 PR 不再打扰
+			prState, stateErr := p.gh.GetPRState(execCtx, task.RepoFullName, task.PRNumber)
+			if stateErr != nil {
+				slog.Warn("校验 PR 状态失败，继续尝试回写", "task_no", task.TaskNo, "error", stateErr)
+			} else if prState != "open" {
+				slog.Info("PR 已关闭或合并，跳过 GitHub 回写", "task_no", task.TaskNo, "pr_state", prState)
+				skipPost = true
+			}
 		}
-		for i := range out.findings {
-			if i < len(flags) {
-				out.findings[i].PostedInline = flags[i]
+		if !skipPost {
+			postRes, flags, postErr := p.poster.Post(execCtx, &task, out.summary, out.lgtm, out.findings, out.validLines)
+			if postErr != nil {
+				slog.Warn("回写 GitHub Review 失败", "task_no", task.TaskNo, "error", postErr)
+			} else if !postRes.Skipped {
+				slog.Info("已回写 GitHub Review",
+					"task_no", task.TaskNo,
+					"inline", postRes.InlineCount,
+					"downgraded", postRes.DowngradedCount,
+					"fallback", postRes.Fallback,
+				)
+			}
+			for i := range out.findings {
+				if i < len(flags) {
+					out.findings[i].PostedInline = flags[i]
+				}
 			}
 		}
 	}

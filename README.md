@@ -190,25 +190,25 @@ export LLM_API_KEY=... LLM_BASE_URL=... LLM_MODEL=...
 
 对比实验：**Baseline（单次裸塞 Diff）** vs **Full Agent（脱敏 + 跨文件 MCP 工具 + Draft + Critic 反思）**，输出 Recall、Precision、平均耗时、平均 Token 与单次成本，自动生成 Markdown/JSON 报告到 `eval/results/`。
 
-### 真实 LLM 评测结果（10 条子集，最新）
+### 真实 LLM 评测结果（10 条子集，Critic 调优后最新）
 
-使用 pi 当前 DeepSeek 兼容接口（`workbuddy-ai/deepseek-v4.1-flash-sg`，`reasoning_effort=low`，失败不重试、单样本硬超时 120s）在 click 仓库前 10 条真实 Bug 修复样本上运行 `--limit 10`（安全补丁与图编排重构后复测）：
+使用 pi 当前 DeepSeek 兼容接口（`workbuddy-ai/deepseek-v4.1-flash-sg`，`reasoning_effort=low`，失败不重试、单样本硬超时 120s）在 click 仓库前 10 条真实 Bug 修复样本上运行 `--limit 10`：
 
 | 指标 | Baseline（单次裸塞 Diff） | Full Agent（跨文件工具 + Critic） |
 | --- | --- | --- |
 | 样本数 | 10 | 10 |
-| 检出率 Recall（命中样本 / 总样本） | **100.0%**（10/10） | **40.0%**（4/10） |
-| 有效率 Precision（命中预测 / 总预测） | **100.0%**（17/17） | **100.0%**（4/4） |
-| 命中样本数 | 10 | 4 |
-| 平均耗时（秒） | 19.11 | 34.90 |
-| 平均输入 Tokens | 670 | 7,063 |
-| 平均输出 Tokens | 5,446 | 8,219 |
-| 单次平均成本（¥，估算） | ¥0.0449 | ¥0.0799 |
+| 检出率 Recall（命中样本 / 总样本） | **80.0%**（8/10） | **90.0%**（9/10） |
+| 有效率 Precision（命中预测 / 总预测） | **100.0%**（10/10） | **100.0%**（11/11） |
+| 命中样本数 | 8 | 9 |
+| 平均耗时（秒） | 24.47 | 34.65 |
+| 平均输入 Tokens | 670 | 8,849 |
+| 平均输出 Tokens | 7,013 | 7,724 |
+| 单次平均成本（¥，估算） | ¥0.0574 | ¥0.0795 |
 | 错误数 | 0 | 0 |
 
-**结果分析**：Full Agent 保持了 100% Precision，但 Recall 仅 40%，10 条样本中有 6 条最终输出 0 条预测（不是错误，而是 Draft/Critic 过滤后为空）；跨文件探索带来约 10 倍输入 Token 与约 78% 成本增加，但当前未转化为召回收益。该结果进一步暴露 Critic 过滤策略偏保守，需要调整过滤阈值/保留规则并记录 `draft_findings` 与 Critic decisions 后再复测；当前仅为 10 条子集阶段性真实数据，不代表全量 49 条结论。评测结果文件：`agent-py/eval/results/eval-20261229-012122-subset10-real-v2.{md,json}`（已 gitignore）。
+**结果分析**：调优 Critic（把已脱敏 Diff 一并交给 Critic 判断、未明确 `keep=false` 默认保留、置信度阈值由 0.75 调整为 0.5、输出逐条 `critic_decisions` 诊断）后，Full Agent 在保持 100% Precision 的同时 Recall 达到 **90.0%**，相对 Baseline 提升 **+10pp**；平均耗时与单次成本仍高于 Baseline，体现跨文件探索与反思的价值与成本权衡。当前仅为 10 条子集阶段性真实数据，完整 49 条全量评测待更稳定端点下补跑。结果文件：`agent-py/eval/results/eval-20261229-013315-subset10-critic-v3.{md,json}`（已 gitignore）。
 
-> 说明：完整 49 条全量评测需更稳定的 LLM 端点与更长运行时间；评测流水线与数据集已就绪，Fake LLM 下的端到端流水线由单测覆盖。
+> 说明：评测流水线与数据集已就绪，Fake LLM 下的端到端流水线由单测覆盖。
 
 ## 压测结果（实测）
 

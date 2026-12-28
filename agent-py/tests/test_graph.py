@@ -111,7 +111,7 @@ class ReviewGraphTest(unittest.IsolatedAsyncioTestCase):
                                 severity="MEDIUM",
                                 title="无证据猜测",
                                 message="可能有问题",
-                                confidence=0.6,
+                                confidence=0.3,
                             ),
                         ],
                     )
@@ -121,7 +121,7 @@ class ReviewGraphTest(unittest.IsolatedAsyncioTestCase):
                         decisions=[
                             CriticDecision(index=0, keep=True),
                             CriticDecision(index=1, keep=True),  # LLM 想保留，但被确定性规则剔除
-                            CriticDecision(index=2, keep=True),  # 置信度 < 0.75 被剔除
+                            CriticDecision(index=2, keep=True),  # 置信度 < 0.5 被剔除
                         ]
                     )
                 ],
@@ -164,6 +164,11 @@ class ReviewGraphTest(unittest.IsolatedAsyncioTestCase):
         # Token 用量累计：explorer 3 次 + draft 1 次 + critic 1 次
         self.assertEqual(state["token_usage"]["input_tokens"], 50)
         self.assertEqual(state["token_usage"]["output_tokens"], 25)
+        # Critic 决策明细可诊断：命名建议被规则剔除、低置信度被阈值剔除
+        outcomes = {d["title"]: d["outcome"] for d in state["critic_decisions"]}
+        self.assertEqual(outcomes["硬编码密钥"], "kept")
+        self.assertEqual(outcomes["变量命名建议"], "dropped_by_category")
+        self.assertEqual(outcomes["无证据猜测"], "dropped_by_confidence")
 
     async def test_tool_rounds_hard_limit_and_lgtm(self) -> None:
         diff = make_diff("app/main.py", ["+def run():", "+    return 1"])

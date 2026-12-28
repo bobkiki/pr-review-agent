@@ -180,7 +180,7 @@ async def run_full_agent(
     workspace_path: Path | str,
     model: str | None = None,
     max_tool_rounds: int = 4,
-) -> tuple[list[dict[str, Any]], int, int]:
+) -> tuple[list[dict[str, Any]], int, int, dict[str, Any]]:
     graph = build_review_graph(llm, max_tool_rounds=max_tool_rounds)
     state = await graph.ainvoke(
         {
@@ -194,10 +194,18 @@ async def run_full_agent(
     )
     findings = list(state.get("final_findings", []))
     usage = state.get("token_usage", {}) or {}
+    diagnostics = {
+        "draft_findings": list(state.get("draft_findings", []) or []),
+        "critic_decisions": list(state.get("critic_decisions", []) or []),
+        "security_findings_count": len(state.get("security_findings", []) or []),
+        "tool_rounds": int(state.get("tool_rounds", 0) or 0),
+        "context_entries": len(state.get("context", []) or []),
+    }
     return (
         findings,
         int(usage.get("input_tokens", 0) or 0),
         int(usage.get("output_tokens", 0) or 0),
+        diagnostics,
     )
 
 
@@ -295,6 +303,7 @@ async def run_eval(
             t0 = time.perf_counter()
             err = None
             preds = []
+            diagnostics: dict[str, Any] = {}
             in_tok = out_tok = 0
             try:
                 with tracer.trace(
@@ -305,7 +314,7 @@ async def run_eval(
                     tags=["eval", "full_agent"],
                 ):
                     with workspace_provider.checkout(sample) as ws:
-                        preds, in_tok, out_tok = await call_with_timeout(
+                        preds, in_tok, out_tok, diagnostics = await call_with_timeout(
                             run_full_agent(
                                 sample, traced_llm, ws, model=cfg.model, max_tool_rounds=cfg.max_tool_rounds
                             )
@@ -323,6 +332,7 @@ async def run_eval(
             rec.error = err
             full_records.append(rec)
             entry["full"] = rec.to_dict()
+            entry["full_diagnostics"] = diagnostics
 
         sample_results.append(entry)
 

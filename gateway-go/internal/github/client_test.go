@@ -89,3 +89,30 @@ func TestClientCreateReviewAndError(t *testing.T) {
 		t.Fatalf("期望 422 错误，实际: %v", err)
 	}
 }
+
+func TestClientGetPRState(t *testing.T) {
+	for _, tc := range []struct {
+		name string
+		body string
+		want string
+	}{
+		{name: "open", body: `{"state":"open","merged":false}`, want: "open"},
+		{name: "closed", body: `{"state":"closed","merged":false}`, want: "closed"},
+		{name: "merged", body: `{"state":"closed","merged":true}`, want: "merged"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = io.WriteString(w, tc.body)
+			}))
+			defer srv.Close()
+			c := NewClient("", srv.URL, srv.Client())
+			got, err := c.GetPRState(context.Background(), "owner/repo", 7)
+			if err != nil {
+				t.Fatalf("GetPRState 失败: %v", err)
+			}
+			if got != tc.want {
+				t.Fatalf("want %s got %s", tc.want, got)
+			}
+		})
+	}
+}

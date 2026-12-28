@@ -99,6 +99,29 @@ func (c *Client) GetPRHeadSHA(ctx context.Context, repoFullName string, prNumber
 	return payload.Head.SHA, nil
 }
 
+// GetPRState 获取 PR 最新状态：open / closed / merged。
+func (c *Client) GetPRState(ctx context.Context, repoFullName string, prNumber int) (string, error) {
+	path := fmt.Sprintf("/repos/%s/pulls/%d", repoFullName, prNumber)
+	data, err := c.do(ctx, http.MethodGet, path, nil, "application/vnd.github+json")
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		State  string `json:"state"`
+		Merged bool   `json:"merged"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return "", fmt.Errorf("解析 PR 状态失败: %w", err)
+	}
+	if payload.Merged {
+		return "merged", nil
+	}
+	if payload.State == "" {
+		return "", fmt.Errorf("GitHub API 未返回 PR 状态")
+	}
+	return strings.ToLower(payload.State), nil
+}
+
 type ReviewComment struct {
 	Path string `json:"path"`
 	Line int    `json:"line"`

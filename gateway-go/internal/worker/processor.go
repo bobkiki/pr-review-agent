@@ -20,6 +20,7 @@ import (
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/ratelimit"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/review"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/sandbox"
 )
 
 type agentOutput struct {
@@ -41,6 +42,7 @@ type Processor struct {
 	poster   *review.Poster
 	events   *events.Stream
 	limiter  *ratelimit.Limiter
+	sandbox  *sandbox.Executor
 }
 
 func NewProcessor(
@@ -53,10 +55,11 @@ func NewProcessor(
 	poster *review.Poster,
 	eventStream *events.Stream,
 	limiter *ratelimit.Limiter,
+	sandboxExec *sandbox.Executor,
 ) *Processor {
 	return &Processor{
 		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster,
-		events: eventStream, limiter: limiter,
+		events: eventStream, limiter: limiter, sandbox: sandboxExec,
 	}
 }
 
@@ -143,7 +146,28 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		}
 	}
 
-	out, err := p.runAgent(execCtx, &task)
+	// 在隔离沙箱中运行单测/Linter，失败报告将传给 Python Agent 定位根因
+	sandboxReport := ""
+	if p.sandbox != nil && p.sandbox.Enabled() {
+		wsDir, cleanup, err := p.sandbox.CloneWorkspace(execCtx, task.RepoFullName, task.HeadSHA)
+		if err != nil {
+			slog.Warn("准备沙箱工作区失败，跳过沙箱", "task_no", task.TaskNo, "error", err)
+		} else {
+			defer cleanup()
+			res, ran, err := p.sandbox.RunTests(execCtx, wsDir)
+			if err != nil {
+				slog.Warn("沙箱执行失败", "task_no", task.TaskNo, "error", err)
+			} else if ran {
+				slog.Info("沙箱测试完成", "task_no", task.TaskNo, "exit_code", res.ExitCode,
+					"timed_out", res.TimedOut, "oom_killed", res.OOMKilled, "duration_ms", res.Duration.Milliseconds())
+				if res.ExitCode != 0 || res.TimedOut || res.OOMKilled {
+					sandboxReport = sandbox.BuildFailureReport(res)
+				}
+			}
+		}
+	}
+
+	out, err := p.runAgent(execCtx, &task, sandboxReport)
 	finishedAt := time.Now()
 	durationMS := finishedAt.Sub(startedAt).Milliseconds()
 
@@ -256,7 +280,7 @@ func (p *Processor) isSuperseded(ctx context.Context, taskID uint64) bool {
 	return cur.Status == model.TaskSuperseded
 }
 
-func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) (agentOutput, error) {
+func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, sandboxReport string) (agentOutput, error) {
 	if p.agent == nil {
 		return agentOutput{}, errors.New("Agent gRPC 客户端未初始化")
 	}
@@ -269,6 +293,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) (agent
 		DiffPath:      task.DiffPath,
 		WorkspacePath: task.WorkspacePath,
 		Model:         task.Model,
+		SandboxReport: sandboxReport,
 	})
 	if err != nil {
 		return agentOutput{}, fmt.Errorf("调用 Agent 失败: %w", err)
@@ -340,10 +365,10 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) (agent
 		case *reviewerv1.ReviewEvent_TokenUsage:
 			out.usage = payload.TokenUsage
 			p.publish(ctx, task.ID, "token_usage", map[string]any{
-				"input_tokens": payload.TokenUsage.GetInputTokens(),
+				"input_tokens":  payload.TokenUsage.GetInputTokens(),
 				"output_tokens": payload.TokenUsage.GetOutputTokens(),
-				"cost_cny": payload.TokenUsage.GetCostCny(),
-				"model": payload.TokenUsage.GetModel(),
+				"cost_cny":      payload.TokenUsage.GetCostCny(),
+				"model":         payload.TokenUsage.GetModel(),
 			})
 		case *reviewerv1.ReviewEvent_Error:
 			if payload.Error.GetMessage() != "" {

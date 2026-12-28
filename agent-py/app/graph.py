@@ -45,6 +45,7 @@ class ReviewState(TypedDict, total=False):
     diff_path: str
     workspace_path: str
     model: str
+    sandbox_report: str
     # Preprocess 产物
     diff_text: str
     valid_right_lines: dict[str, list[int]]
@@ -163,6 +164,7 @@ def make_preprocess_node(max_files: int = 15):
             "valid_right_lines": valid_lines,
             "skipped_summary": parsed.skipped_summary(),
             "security_findings": security_findings,
+            "sandbox_report": state.get("sandbox_report", ""),
             "context": [],
             "tool_rounds": 0,
             "tool_cache": {},
@@ -179,9 +181,13 @@ def _explorer_prompt(state: ReviewState, context: list[dict[str, Any]]) -> str:
             text = text[:MAX_CONTEXT_ENTRY_CHARS] + "...(truncated)"
         ctx_lines.append(text)
     ctx_text = "\n".join(ctx_lines) if ctx_lines else "（暂无）"
+    sandbox_section = ""
+    if state.get("sandbox_report"):
+        sandbox_section = f"沙箱单测/Linter 失败报告：\n{state.get('sandbox_report')}\n\n"
     return (
         f"仓库：{state.get('repo_full_name', '')} PR #{state.get('pr_number', 0)}\n"
         f"待审查 Diff（已脱敏）：\n{state.get('diff_text', '')}\n\n"
+        f"{sandbox_section}"
         f"已获取的上下文：\n{ctx_text}\n\n"
         "请判断是否还需要调用工具获取更多跨文件上下文。"
         "若信息已足够，返回 need_more=false。"
@@ -269,6 +275,7 @@ DRAFT_SYSTEM = (
     "你是一位资深代码审查专家。请仅基于提供的已脱敏 Diff 与上下文，找出高置信度的真实问题："
     "Bug、并发/资源泄漏隐患、安全漏洞、性能退化。不要挑剔变量命名、注释风格或纯格式问题。"
     "每条问题必须锚定到 Diff Hunk 内合法的右侧行号（参考 valid_right_lines）。"
+    "若提供了沙箱单测/Linter 失败报告，请优先结合报错堆栈与 Diff 定位是哪一处变更破坏了测试，并给出修复建议。"
     "若没有实质缺陷，返回 findings 为空数组。"
     "只返回 JSON：{\"summary\": string, \"findings\": [{\"file_path\": string, \"line\": int, "
     "\"side\": \"RIGHT\"|\"LEFT\", \"severity\": \"LOW\"|\"MEDIUM\"|\"HIGH\"|\"CRITICAL\", "
@@ -283,10 +290,14 @@ def make_draft_reviewer_node(llm: LLMClient):
             json.dumps(c, ensure_ascii=False)[:MAX_CONTEXT_ENTRY_CHARS]
             for c in state.get("context", [])[-6:]
         ) or "（暂无）"
+        sandbox_section = ""
+        if state.get("sandbox_report"):
+            sandbox_section = f"沙箱单测/Linter 失败报告：\n{state.get('sandbox_report')}\n\n"
         user_prompt = (
             f"仓库：{state.get('repo_full_name', '')} PR #{state.get('pr_number', 0)}\n"
             f"合法右侧行号：{json.dumps(state.get('valid_right_lines', {}), ensure_ascii=False)}\n"
             f"跳过文件说明：{state.get('skipped_summary', '') or '（无）'}\n\n"
+            f"{sandbox_section}"
             f"已脱敏 Diff：\n{state.get('diff_text', '')}\n\n"
             f"工具上下文：\n{context_text}\n"
         )

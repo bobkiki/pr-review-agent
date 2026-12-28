@@ -26,6 +26,7 @@ import (
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/queue"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/ratelimit"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/review"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/sandbox"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/service"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/store"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/worker"
@@ -81,7 +82,26 @@ func main() {
 		ghClient = github.NewClient(cfg.GitHubToken, cfg.GitHubAPIBase, nil)
 		poster = review.NewPoster(ghClient)
 	}
-	processor := worker.NewProcessor(db, agentClient, rdb, registry, consumerName, ghClient, poster, eventStream, limiter)
+	var sandboxExec *sandbox.Executor
+	if cfg.SandboxEnabled {
+		runner, err := sandbox.NewRunner(sandbox.DefaultConfig())
+		if err != nil {
+			slog.Warn("初始化 Docker 沙箱失败，将跳过沙箱执行", "error", err)
+		} else {
+			defer runner.Close()
+			sandboxExec = sandbox.NewExecutor(sandbox.ExecutorConfig{
+				Runner:  runner,
+				Clone:   sandbox.CloneConfig{RepoBaseURL: cfg.GitRepoBaseURL, GitHubToken: cfg.GitHubToken},
+				GoImage: cfg.SandboxGoImage,
+				PyImage: cfg.SandboxPyImage,
+				GoCmd:   cfg.SandboxGoCmd,
+				PyCmd:   cfg.SandboxPyCmd,
+				Timeout: time.Duration(cfg.SandboxTimeoutSeconds) * time.Second,
+				Enabled: true,
+			})
+		}
+	}
+	processor := worker.NewProcessor(db, agentClient, rdb, registry, consumerName, ghClient, poster, eventStream, limiter, sandboxExec)
 	consumer := queue.NewConsumer(rdb, consumerName, cfg.WorkerCount, processor.Process)
 
 	srv := &http.Server{

@@ -223,6 +223,30 @@ class ReviewGraphTest(unittest.IsolatedAsyncioTestCase):
         self.assertFalse(state["lgtm"])
         self.assertTrue(any(f["severity"] == "CRITICAL" for f in state["final_findings"]))
 
+    async def test_sandbox_report_injected_into_prompts(self) -> None:
+        diff = make_diff("app/main.py", ["+def run():", "+    return 1"])
+        llm = FakeLLM(
+            {
+                "ToolDecision": [ToolDecision(need_more=False)],
+                "DraftReview": [DraftReview(summary="测试失败根因", findings=[])],
+            }
+        )
+        graph = build_review_graph(llm)
+        report = "退出码：1\n--- FAIL: TestRun\npanic: boom"
+        state = await graph.ainvoke(
+            {
+                "repo_full_name": "owner/repo",
+                "pr_number": 4,
+                "head_sha": "bbb",
+                "workspace_path": str(self.ws),
+                "diff_text": diff,
+                "sandbox_report": report,
+            }
+        )
+        self.assertEqual(state["sandbox_report"], report)
+        prompts = [user for _, user in llm.calls]
+        self.assertTrue(all("沙箱单测/Linter 失败报告" in p and "TestRun" in p for p in prompts))
+
     async def test_postgres_checkpoint_persistence(self) -> None:
         dsn = os.environ.get(
             "POSTGRES_DSN",

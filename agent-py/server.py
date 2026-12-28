@@ -208,6 +208,7 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                 "workspace_path": workspace_path,
                 "model": request.model or None,
                 "diff_text": diff_text,
+                "sandbox_report": request.sandbox_report,
             }
 
             graph = build_review_graph(llm, checkpointer=self._checkpointer)

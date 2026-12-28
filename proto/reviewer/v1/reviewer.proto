@@ -19,6 +19,7 @@ message StartReviewRequest {
   string workspace_path = 6; // 只读临时 Git 工作区路径
   string model = 7;          // 可选：覆盖默认模型
   ByokCredential byok = 8;   // 可选：用户自带凭证，仅内存透传，不落库
+  string sandbox_report = 9; // 可选：沙箱单测/Linter 失败报告，供 Agent 定位根因
 }
 
 message ByokCredential {

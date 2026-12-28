@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3.1–M3.3 完成。下一步：M3.4。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3.1–M3.4 完成，M3 里程碑全部完成。下一步：M4.1。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -99,7 +99,7 @@ flowchart LR
 - [x] **3.3 Docker 隔离沙箱执行器与单测排障闭环（Go + Python）**
   - 使用 `Docker Engine SDK for Go` 封装轻量容器运行器：强制 `--network=none`、零环境变量密钥、限制 `1 CPU / 512MB 内存 / 64 PIDs`、只读挂载源码 + 60 秒超时强杀。
   - 在沙箱内执行目标仓库单测 / Linter；若返回非零退出码，将报错堆栈传入 Python Agent 定位破坏测试的变更根因并生成修复建议。
-- [ ] **3.4 极简 Web 观测控制台（AI 辅助 1 天快速生成）**
+- [x] **3.4 极简 Web 观测控制台（AI 辅助 1 天快速生成）**
   - 单页展示任务状态列表、实时 SSE 思考与工具调用时间线、Token 消耗统计。
   - 实现“游客默认只读看历史回放；触发新任务校验管理员凭证或支持前端输入临时 BYOK（内存透传不落库）”。
 

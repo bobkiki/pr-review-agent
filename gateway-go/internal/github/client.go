@@ -78,6 +78,27 @@ func (c *Client) FetchPRDiff(ctx context.Context, repoFullName string, prNumber 
 	return string(data), nil
 }
 
+// GetPRHeadSHA 获取 PR 当前 head commit SHA（Web 控制台手动触发审查时使用）。
+func (c *Client) GetPRHeadSHA(ctx context.Context, repoFullName string, prNumber int) (string, error) {
+	path := fmt.Sprintf("/repos/%s/pulls/%d", repoFullName, prNumber)
+	data, err := c.do(ctx, http.MethodGet, path, nil, "application/vnd.github+json")
+	if err != nil {
+		return "", err
+	}
+	var payload struct {
+		Head struct {
+			SHA string `json:"sha"`
+		} `json:"head"`
+	}
+	if err := json.Unmarshal(data, &payload); err != nil {
+		return "", fmt.Errorf("解析 PR head SHA 失败: %w", err)
+	}
+	if payload.Head.SHA == "" {
+		return "", fmt.Errorf("GitHub API 未返回 PR head SHA")
+	}
+	return payload.Head.SHA, nil
+}
+
 type ReviewComment struct {
 	Path string `json:"path"`
 	Line int    `json:"line"`

@@ -36,13 +36,20 @@ func NewTaskService(db *gorm.DB, rdb *redis.Client, registry *preempt.Registry, 
 
 // checkLimits 检查全局预算与按仓库/用户的令牌桶限流。
 func (s *TaskService) checkLimits(ctx context.Context, repoFullName, userLogin string) error {
+	return s.checkLimitsWith(ctx, repoFullName, userLogin, false)
+}
+
+// checkLimitsWith 支持 BYOK 任务跳过服务端预算检查（仍保留令牌桶限流）。
+func (s *TaskService) checkLimitsWith(ctx context.Context, repoFullName, userLogin string, skipBudget bool) error {
 	if s.limiter == nil {
 		return nil
 	}
-	if st, err := s.limiter.CheckBudget(ctx); err != nil {
-		slog.Warn("检查每日预算失败", "error", err)
-	} else if !st.Allowed {
-		return fmt.Errorf("%w: 当日预算已达上限（%.4f/%.2f 元）", ratelimit.ErrBudgetExceeded, st.SpentCNY, st.CapCNY)
+	if !skipBudget {
+		if st, err := s.limiter.CheckBudget(ctx); err != nil {
+			slog.Warn("检查每日预算失败", "error", err)
+		} else if !st.Allowed {
+			return fmt.Errorf("%w: 当日预算已达上限（%.4f/%.2f 元）", ratelimit.ErrBudgetExceeded, st.SpentCNY, st.CapCNY)
+		}
 	}
 	cost := s.limiter.TaskTokenCost()
 	if st, err := s.limiter.Allow(ctx, "repo", repoFullName, cost); err != nil {

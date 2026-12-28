@@ -50,8 +50,20 @@ cd gateway-go && GITHUB_WEBHOOK_SECRET=change-me WORKER_COUNT=4 go run ./cmd/gat
 网关接口：
 
 - `POST /api/v1/webhooks/github`：GitHub Webhook（HMAC-SHA256 验签 + Delivery 幂等）
-- `GET /api/v1/tasks/:id/events`：SSE 实时思考流（支持 `Last-Event-ID` 断线补发）
+- `GET /api/v1/tasks` / `GET /api/v1/tasks/:id`：任务列表与详情（游客只读）
+- `GET /api/v1/tasks/:id/events`：SSE 实时思考流（支持 `Last-Event-ID` / `last_event_id` 断线补发）
+- `GET /api/v1/stats`：任务数、Token 消耗与当日预算统计
+- `POST /api/v1/review`：手动触发审查（需 `X-Admin-Token` 管理员凭证，或请求体传临时 BYOK Key，仅内存透传不落库）
+- `GET /`：Web 观测控制台（`web/` 静态单页）
 - `GET /healthz`：健康检查
+
+## Web 观测控制台
+
+启动网关后访问 `http://localhost:8080/`（默认 `HTTP_ADDR=:8080`）：
+
+- 游客默认只读：可查看任务列表、历史回放、SSE 实时思考/工具时间线与 Token 统计
+- 触发新审查：填写管理员凭证（环境变量 `ADMIN_TOKEN`）或临时 BYOK（API Key 仅内存一次性透传给 Agent，不写数据库/Redis/日志，提交后前端立即清空）
+- 页面按 F5 刷新会携带 `Last-Event-ID` / 缓存事件无缝续传
 
 ## M0.3 双栈流式链路验证
 

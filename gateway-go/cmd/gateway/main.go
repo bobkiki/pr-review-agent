@@ -17,6 +17,7 @@ import (
 
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/api"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/byok"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/config"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/events"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
@@ -72,7 +73,7 @@ func main() {
 		OutputPricePerMil: cfg.OutputPricePerMil,
 	})
 	svc := service.NewTaskService(db, rdb, registry, limiter)
-	router := api.NewRouter(cfg, svc, eventStream)
+	byokStore := byok.NewStore(10 * time.Minute)
 
 	consumerName := fmt.Sprintf("gateway-%d", os.Getpid())
 
@@ -82,6 +83,7 @@ func main() {
 		ghClient = github.NewClient(cfg.GitHubToken, cfg.GitHubAPIBase, nil)
 		poster = review.NewPoster(ghClient)
 	}
+	router := api.NewRouter(cfg, svc, eventStream, byokStore, ghClient)
 	var sandboxExec *sandbox.Executor
 	if cfg.SandboxEnabled {
 		runner, err := sandbox.NewRunner(sandbox.DefaultConfig())
@@ -101,7 +103,7 @@ func main() {
 			})
 		}
 	}
-	processor := worker.NewProcessor(db, agentClient, rdb, registry, consumerName, ghClient, poster, eventStream, limiter, sandboxExec)
+	processor := worker.NewProcessor(db, agentClient, rdb, registry, consumerName, ghClient, poster, eventStream, limiter, sandboxExec, byokStore)
 	consumer := queue.NewConsumer(rdb, consumerName, cfg.WorkerCount, processor.Process)
 
 	srv := &http.Server{

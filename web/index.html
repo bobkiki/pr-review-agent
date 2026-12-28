@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PR Review Agent · 观测控制台</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">PR</span>
+      <div>
+        <h1>PR Review Agent 观测台</h1>
+        <p class="subtitle">实时思考流 · Token 统计 · 游客只读 / 管理员 &amp; BYOK 触发</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <span id="global-status" class="muted">加载中…</span>
+      <button id="refresh-btn" class="btn ghost">刷新</button>
+    </div>
+  </header>
+
+  <section class="stats-grid" id="stats-grid">
+    <div class="stat-card">
+      <div class="stat-label">任务总数</div>
+      <div class="stat-value" id="stat-total">-</div>
+      <div class="stat-sub" id="stat-breakdown">-</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">今日 Token</div>
+      <div class="stat-value" id="stat-today-tokens">-</div>
+      <div class="stat-sub" id="stat-today-tokens-sub">-</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">今日成本 / 预算</div>
+      <div class="stat-value" id="stat-today-cost">-</div>
+      <div class="budget-bar"><div class="budget-fill" id="budget-fill"></div></div>
+      <div class="stat-sub" id="stat-budget-sub">-</div>
+    </div>
+    <div class="stat-card">
+      <div class="stat-label">累计成本</div>
+      <div class="stat-value" id="stat-total-cost">-</div>
+      <div class="stat-sub" id="stat-total-tokens">-</div>
+    </div>
+  </section>
+
+  <main class="layout">
+    <aside class="sidebar">
+      <div class="panel">
+        <div class="panel-head">
+          <h2>审查任务</h2>
+          <span class="muted small" id="tasks-updated"></span>
+        </div>
+        <ul id="task-list" class="task-list">
+          <li class="empty">暂无任务</li>
+        </ul>
+      </div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2>触发新审查</h2>
+          <span class="badge guest">鉴权</span>
+        </div>
+        <p class="hint">游客默认只读。触发新任务需填写管理员凭证，或使用自己的 BYOK Key（仅内存透传，不落库，提交后立即清空）。</p>
+        <form id="trigger-form" class="form">
+          <label>仓库 <span class="req">*</span>
+            <input name="repo_full_name" type="text" placeholder="owner/repo" required />
+          </label>
+          <div class="row">
+            <label>PR 编号 <span class="req">*</span>
+              <input name="pr_number" type="number" min="1" placeholder="1" required />
+            </label>
+            <label>模型（可选）
+              <input name="model" type="text" placeholder="deepseek-chat" />
+            </label>
+          </div>
+          <label>Head SHA（可选，留空由 GitHub API 获取）
+            <input name="head_sha" type="text" placeholder="40 位 Commit SHA" />
+          </label>
+          <fieldset class="auth-box">
+            <legend>管理员凭证</legend>
+            <label>Admin Token
+              <input name="admin_token" type="password" autocomplete="off" placeholder="留空则使用 BYOK" />
+            </label>
+          </fieldset>
+          <fieldset class="auth-box">
+            <legend>BYOK（用户自带 Key）</legend>
+            <label>API Key
+              <input name="byok_api_key" type="password" autocomplete="off" placeholder="sk-..." />
+            </label>
+            <label>Base URL（可选）
+              <input name="byok_base_url" type="text" placeholder="https://api.deepseek.com/v1" />
+            </label>
+          </fieldset>
+          <button type="submit" class="btn primary">提交审查任务</button>
+          <div id="trigger-msg" class="form-msg"></div>
+        </form>
+      </div>
+    </aside>
+
+    <section class="content">
+      <div id="empty-detail" class="panel empty-detail">
+        <h2>选择左侧任务查看实时轨迹</h2>
+        <p class="hint">点击任意历史任务可回放完整 SSE 思考与工具调用时间线；页面按 F5 刷新后会通过 Last-Event-ID 无缝续传。</p>
+      </div>
+
+      <div id="task-detail" class="hidden">
+        <div class="panel task-head">
+          <div class="task-title-row">
+            <div>
+              <h2 id="detail-title">-</h2>
+              <div class="task-meta" id="detail-meta">-</div>
+            </div>
+            <div class="task-head-right">
+              <span id="detail-status" class="badge">-</span>
+              <span id="sse-status" class="sse-status">未连接</span>
+            </div>
+          </div>
+          <div class="task-summary" id="detail-summary"></div>
+          <div class="task-error hidden" id="detail-error"></div>
+          <div class="token-row" id="detail-tokens"></div>
+        </div>
+
+        <div class="two-col">
+          <div class="panel timeline-panel">
+            <div class="panel-head">
+              <h2>实时思考与工具时间线</h2>
+              <span class="muted small" id="event-count">0 条事件</span>
+            </div>
+            <div id="timeline" class="timeline"></div>
+          </div>
+          <div class="panel findings-panel">
+            <div class="panel-head">
+              <h2>缺陷与修复建议</h2>
+              <span class="muted small" id="finding-count">0 条</span>
+            </div>
+            <div id="findings" class="findings"></div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

@@ -27,6 +27,8 @@ type Config struct {
 	InputPricePerMil   float64
 	OutputPricePerMil  float64
 
+	AdminToken            string
+	WebDir                string
 	GitRepoBaseURL        string
 	SandboxEnabled        bool
 	SandboxGoImage        string
@@ -53,6 +55,8 @@ func Load() Config {
 		TaskTokenCost:         getEnvFloat("TASK_TOKEN_COST", 20000),
 		InputPricePerMil:      getEnvFloat("INPUT_PRICE_PER_MILLION", 2),
 		OutputPricePerMil:     getEnvFloat("OUTPUT_PRICE_PER_MILLION", 8),
+		AdminToken:            getEnv("ADMIN_TOKEN", ""),
+		WebDir:                getEnv("WEB_DIR", "web"),
 		GitRepoBaseURL:        getEnv("GIT_REPO_BASE_URL", ""),
 		SandboxEnabled:        getEnvBool("SANDBOX_ENABLED", false),
 		SandboxGoImage:        getEnv("SANDBOX_GO_IMAGE", "golang:1.23-alpine"),

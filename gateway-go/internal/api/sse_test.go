@@ -42,7 +42,7 @@ func setupSSETest(t *testing.T) (*gin.Engine, *gorm.DB, *events.Stream) {
 	}
 	stream := events.NewStream(rdb, 5*time.Minute)
 	svc := service.NewTaskService(db, rdb, preempt.NewRegistry(), nil)
-	router := NewRouter(config.Config{GitHubWebhookSecret: "test"}, svc, stream)
+	router := NewRouter(config.Config{GitHubWebhookSecret: "test"}, svc, stream, nil, nil)
 	return router, db, stream
 }
 

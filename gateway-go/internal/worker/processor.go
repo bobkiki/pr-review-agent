@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/byok"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/events"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
@@ -43,6 +44,7 @@ type Processor struct {
 	events   *events.Stream
 	limiter  *ratelimit.Limiter
 	sandbox  *sandbox.Executor
+	byok     *byok.Store
 }
 
 func NewProcessor(
@@ -56,10 +58,11 @@ func NewProcessor(
 	eventStream *events.Stream,
 	limiter *ratelimit.Limiter,
 	sandboxExec *sandbox.Executor,
+	byokStore *byok.Store,
 ) *Processor {
 	return &Processor{
 		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster,
-		events: eventStream, limiter: limiter, sandbox: sandboxExec,
+		events: eventStream, limiter: limiter, sandbox: sandboxExec, byok: byokStore,
 	}
 }
 
@@ -112,8 +115,16 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	defer p.registry.Unregister(key, task.ID)
 	p.publish(ctx, task.ID, "status", map[string]any{"status": string(model.TaskRunning)})
 
-	// 熔断保护：当日预算已触及硬顶时拒绝继续调用 LLM
-	if p.limiter != nil {
+	// BYOK 凭证仅内存一次性取出，用完即焚，绝不落库
+	var byokCred *byok.Credential
+	if p.byok != nil {
+		if cred, ok := p.byok.Pop(task.ID); ok {
+			byokCred = &cred
+		}
+	}
+
+	// 熔断保护：当日预算已触及硬顶时拒绝继续调用 LLM（BYOK 使用用户自己的 Key，不占用服务端预算）
+	if byokCred == nil && p.limiter != nil {
 		if st, err := p.limiter.CheckBudget(execCtx); err != nil {
 			slog.Warn("检查每日预算失败", "task_no", task.TaskNo, "error", err)
 		} else if !st.Allowed {
@@ -167,7 +178,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		}
 	}
 
-	out, err := p.runAgent(execCtx, &task, sandboxReport)
+	out, err := p.runAgent(execCtx, &task, sandboxReport, byokCred)
 	finishedAt := time.Now()
 	durationMS := finishedAt.Sub(startedAt).Milliseconds()
 
@@ -234,7 +245,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		updates["input_tokens"] = out.usage.GetInputTokens()
 		updates["output_tokens"] = out.usage.GetOutputTokens()
 		updates["cost_cny"] = cost
-		if cost > 0 && p.limiter != nil {
+		if cost > 0 && p.limiter != nil && byokCred == nil {
 			if st, err := p.limiter.AddCost(ctx, cost); err != nil {
 				slog.Warn("累加当日预算失败", "task_no", task.TaskNo, "error", err)
 			} else if !st.Allowed {
@@ -280,7 +291,7 @@ func (p *Processor) isSuperseded(ctx context.Context, taskID uint64) bool {
 	return cur.Status == model.TaskSuperseded
 }
 
-func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, sandboxReport string) (agentOutput, error) {
+func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, sandboxReport string, byokCred *byok.Credential) (agentOutput, error) {
 	if p.agent == nil {
 		return agentOutput{}, errors.New("Agent gRPC 客户端未初始化")
 	}
@@ -294,6 +305,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, sandbo
 		WorkspacePath: task.WorkspacePath,
 		Model:         task.Model,
 		SandboxReport: sandboxReport,
+		Byok:          toProtoByok(byokCred),
 	})
 	if err != nil {
 		return agentOutput{}, fmt.Errorf("调用 Agent 失败: %w", err)
@@ -397,4 +409,11 @@ func severityString(s reviewerv1.Severity) string {
 		return name[len("SEVERITY_"):]
 	}
 	return name
+}
+
+func toProtoByok(cred *byok.Credential) *reviewerv1.ByokCredential {
+	if cred == nil {
+		return nil
+	}
+	return &reviewerv1.ByokCredential{ApiKey: cred.APIKey, BaseUrl: cred.BaseURL}
 }

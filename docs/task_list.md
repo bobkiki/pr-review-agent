@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2.1–M2.2 完成。下一步：M2.3。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2.1–M2.3 完成。下一步：M2.4。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -68,7 +68,7 @@ flowchart LR
 - [x] **2.2 Diff 三级裁剪与合法行号映射解析器**
   - 剔除静态黑名单文件（`go.sum`、`*.lock`、`*.pb.go`、`vendor/`、二进制、纯删除文件）与纯空白字符格式化变更；对超大 PR 按源码权重截断前 15 个高优文件并记录跳过清单。
   - 解析 Unified Diff Hunk，生成每个文件**允许挂载 GitHub 行级评论的合法右侧行号集合**。
-- [ ] **2.3 外发前本地敏感信息预脱敏（Secret Redactor / DLP）**
+- [x] **2.3 外发前本地敏感信息预脱敏（Secret Redactor / DLP）**
   - 在任何代码文本进入 Prompt 前，执行本地正则（API Key、私钥头、AK/SK、连接串）+ 信息熵扫描。
   - 命中项直接生成本地 `CRITICAL` 级安全告警，并将代码原文原地替换为 `[REDACTED_SECRET]` 后再交给 Agent。
 - [ ] **2.4 基于 MCP 协议封装代码上下文探索工具**

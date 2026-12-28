@@ -8,23 +8,29 @@ import (
 	"log"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/model"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
 )
 
 // Processor 负责执行单个审查任务：调用 Python Agent 的 gRPC 流并回写任务状态。
 type Processor struct {
-	db    *gorm.DB
-	agent reviewerv1.ReviewerClient
+	db       *gorm.DB
+	agent    reviewerv1.ReviewerClient
+	rdb      *redis.Client
+	registry *preempt.Registry
+	owner    string
 }
 
-func NewProcessor(db *gorm.DB, agent reviewerv1.ReviewerClient) *Processor {
-	return &Processor{db: db, agent: agent}
+func NewProcessor(db *gorm.DB, agent reviewerv1.ReviewerClient, rdb *redis.Client, registry *preempt.Registry, owner string) *Processor {
+	return &Processor{db: db, agent: agent, rdb: rdb, registry: registry, owner: owner}
 }
 
-// Process 处理指定任务；状态流转 PENDING -> RUNNING -> COMPLETED/FAILED。
+// Process 处理指定任务；状态流转 PENDING -> RUNNING -> COMPLETED/FAILED/SUPERSEDED。
 func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	var task model.ReviewTask
 	if err := p.db.WithContext(ctx).First(&task, taskID).Error; err != nil {
@@ -36,39 +42,112 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		return nil
 	}
 
+	execCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	key := preempt.Key(task.RepoFullName, task.PRNumber)
+	taskLease := lease.Start(p.rdb, task.ID, p.owner, lease.ActivePRKey(task.RepoFullName, task.PRNumber))
+	defer taskLease.Release()
+
 	startedAt := time.Now()
-	if err := p.db.WithContext(ctx).Model(&task).Updates(map[string]any{
-		"status":     model.TaskRunning,
-		"started_at": startedAt,
-	}).Error; err != nil {
-		return fmt.Errorf("更新任务为 RUNNING 失败: %w", err)
+	res := p.db.WithContext(ctx).
+		Model(&model.ReviewTask{}).
+		Where("id = ? AND status = ?", task.ID, model.TaskPending).
+		Updates(map[string]any{
+			"status":     model.TaskRunning,
+			"started_at": startedAt,
+		})
+	if res.Error != nil {
+		return fmt.Errorf("更新任务为 RUNNING 失败: %w", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		// 抢在启动前被抢占或状态已变更
+		log.Printf("[worker] 任务 %d 启动前状态已变更，跳过", task.ID)
+		return nil
 	}
 
-	err := p.runAgent(ctx, &task)
+	p.registry.Register(key, task.ID, cancel)
+	defer p.registry.Unregister(key, task.ID)
 
+	findings, usage, err := p.runAgent(execCtx, &task)
 	finishedAt := time.Now()
 	durationMS := finishedAt.Sub(startedAt).Milliseconds()
+
 	if err != nil {
-		_ = p.db.WithContext(ctx).Model(&task).Updates(map[string]any{
-			"status":        model.TaskFailed,
-			"error_message": err.Error(),
-			"finished_at":   finishedAt,
-			"duration_ms":   durationMS,
-		}).Error
+		// 若任务已被新 Commit 抢占，不覆盖 SUPERSEDED 状态
+		if p.isSuperseded(ctx, task.ID) {
+			log.Printf("[task %s] 已被抢占取消，停止执行", task.TaskNo)
+			return nil
+		}
+		upd := p.db.WithContext(ctx).
+			Model(&model.ReviewTask{}).
+			Where("id = ? AND status = ?", task.ID, model.TaskRunning).
+			Updates(map[string]any{
+				"status":        model.TaskFailed,
+				"error_message": err.Error(),
+				"finished_at":   finishedAt,
+				"duration_ms":   durationMS,
+			})
+		if upd.Error != nil {
+			return fmt.Errorf("更新任务为 FAILED 失败: %w", upd.Error)
+		}
 		return err
 	}
 
-	_ = p.db.WithContext(ctx).Model(&task).Updates(map[string]any{
+	// 写回前再次确认仍处于 RUNNING，避免已抢占任务写入过期结果
+	if p.isSuperseded(ctx, task.ID) {
+		log.Printf("[task %s] 已被抢占取消，丢弃审查结果", task.TaskNo)
+		return nil
+	}
+
+	updates := map[string]any{
 		"status":      model.TaskCompleted,
 		"finished_at": finishedAt,
 		"duration_ms": durationMS,
-	}).Error
-	return nil
+	}
+	if usage != nil {
+		updates["input_tokens"] = usage.GetInputTokens()
+		updates["output_tokens"] = usage.GetOutputTokens()
+		updates["cost_cny"] = usage.GetCostCny()
+	}
+
+	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if len(findings) > 0 {
+			if err := tx.Create(&findings).Error; err != nil {
+				return fmt.Errorf("保存缺陷记录失败: %w", err)
+			}
+		}
+		r := tx.Model(&model.ReviewTask{}).
+			Where("id = ? AND status = ?", task.ID, model.TaskRunning).
+			Updates(updates)
+		if r.Error != nil {
+			return fmt.Errorf("更新任务为 COMPLETED 失败: %w", r.Error)
+		}
+		if r.RowsAffected == 0 {
+			return errSuperseded
+		}
+		return nil
+	})
+	if errors.Is(err, errSuperseded) {
+		log.Printf("[task %s] 写回时发现已被抢占，丢弃结果", task.TaskNo)
+		return nil
+	}
+	return err
 }
 
-func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) error {
+var errSuperseded = errors.New("task superseded")
+
+func (p *Processor) isSuperseded(ctx context.Context, taskID uint64) bool {
+	var cur model.ReviewTask
+	if err := p.db.WithContext(ctx).Select("status").First(&cur, taskID).Error; err != nil {
+		return false
+	}
+	return cur.Status == model.TaskSuperseded
+}
+
+func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]model.ReviewFinding, *reviewerv1.TokenUsage, error) {
 	if p.agent == nil {
-		return errors.New("Agent gRPC 客户端未初始化")
+		return nil, nil, errors.New("Agent gRPC 客户端未初始化")
 	}
 
 	stream, err := p.agent.StartReview(ctx, &reviewerv1.StartReviewRequest{
@@ -81,7 +160,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) error 
 		Model:         task.Model,
 	})
 	if err != nil {
-		return fmt.Errorf("调用 Agent 失败: %w", err)
+		return nil, nil, fmt.Errorf("调用 Agent 失败: %w", err)
 	}
 
 	var findings []model.ReviewFinding
@@ -93,7 +172,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) error 
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("接收 Agent 事件流失败: %w", err)
+			return nil, nil, fmt.Errorf("接收 Agent 事件流失败: %w", err)
 		}
 
 		switch payload := ev.GetPayload().(type) {
@@ -125,24 +204,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) error 
 		}
 	}
 
-	if len(findings) > 0 {
-		if err := p.db.WithContext(ctx).Create(&findings).Error; err != nil {
-			return fmt.Errorf("保存缺陷记录失败: %w", err)
-		}
-	}
-
-	updates := map[string]any{}
-	if usage != nil {
-		updates["input_tokens"] = usage.GetInputTokens()
-		updates["output_tokens"] = usage.GetOutputTokens()
-		updates["cost_cny"] = usage.GetCostCny()
-	}
-	if len(updates) > 0 {
-		if err := p.db.WithContext(ctx).Model(task).Updates(updates).Error; err != nil {
-			return fmt.Errorf("更新 Token 统计失败: %w", err)
-		}
-	}
-	return nil
+	return findings, usage, nil
 }
 
 func defaultString(v, fallback string) string {
@@ -154,7 +216,6 @@ func defaultString(v, fallback string) string {
 
 func severityString(s reviewerv1.Severity) string {
 	name := s.String()
-	// 去掉 SEVERITY_ 前缀
 	if len(name) > len("SEVERITY_") && name[:len("SEVERITY_")] == "SEVERITY_" {
 		return name[len("SEVERITY_"):]
 	}

@@ -18,6 +18,8 @@ import (
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/api"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/config"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/queue"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/service"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/store"
@@ -48,10 +50,11 @@ func main() {
 	defer conn.Close()
 	agentClient := reviewerv1.NewReviewerClient(conn)
 
-	svc := service.NewTaskService(db, rdb)
+	registry := preempt.NewRegistry()
+	svc := service.NewTaskService(db, rdb, registry)
 	router := api.NewRouter(cfg, svc)
 
-	processor := worker.NewProcessor(db, agentClient)
+	processor := worker.NewProcessor(db, agentClient, rdb, registry, fmt.Sprintf("gateway-%d", os.Getpid()))
 	consumerName := fmt.Sprintf("gateway-%d", os.Getpid())
 	consumer := queue.NewConsumer(rdb, consumerName, cfg.WorkerCount, processor.Process)
 
@@ -70,6 +73,14 @@ func main() {
 		log.Printf("Worker 池已启动：consumer=%s workers=%d", consumerName, cfg.WorkerCount)
 		consumerDone <- consumer.Run(ctx)
 	}()
+
+	// 启动前及周期性回收租约过期的僵尸任务
+	if n, err := lease.ReapStaleTasks(ctx, db, rdb); err != nil {
+		log.Printf("启动时回收僵尸任务失败: %v", err)
+	} else if n > 0 {
+		log.Printf("启动时已回收 %d 个僵尸任务", n)
+	}
+	lease.StartReaper(ctx, db, rdb, 15*time.Second)
 
 	go func() {
 		log.Printf("Go 网关已启动：%s", cfg.HTTPAddr)

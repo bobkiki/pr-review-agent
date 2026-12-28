@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2.1–M2.4 完成。下一步：M2.5。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2.1–M2.5 完成。下一步：M2.6。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -76,7 +76,7 @@ flowchart LR
   - `search_symbol_references`：调用 `ripgrep` 毫秒级检索函数/类型在全仓库的跨文件调用点。
   - `get_symbol_definition`：基于 `tree-sitter` 提取 Go/Python 函数或结构体的完整定义代码块。
   - `get_git_history`：查看目标代码块近期提交说明，辅助理解历史修改意图。
-- [ ] **2.5 LangGraph 状态图编排与 Checkpoint 持久化**
+- [x] **2.5 LangGraph 状态图编排与 Checkpoint 持久化**
   - 构建显式 `StateGraph`：`Preprocess` -> `ContextExplorer`（按需调工具，硬限制 `max_tool_rounds = 6` + 重复调用结果缓存）-> `DraftReviewer`（Pydantic 结构化输出缺陷候选集）-> `CriticFilter`（反思剔除低置信度猜测与纯命名风格废话，无实质问题输出 `LGTM`）。
   - 挂载 `PostgresSaver` 将节点状态持久化至复用库，并封装 LLM 调用指数退避重试与备用模型 Fallback。
 - [ ] **2.6 GitHub PR Review 精准回写与行号越界降级（Go 侧）**

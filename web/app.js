@@ -285,10 +285,12 @@
     setSSEStatus("", "连接中…");
 
     es.onopen = () => {
-      if (state.selectedId === id) setSSEStatus("live", "实时连接中");
+      if (String(state.selectedId) === String(id) && state.eventSource === es) {
+        setSSEStatus("live", "实时连接中");
+      }
     };
     es.onerror = () => {
-      if (state.selectedId !== id) return;
+      if (String(state.selectedId) !== String(id) || state.eventSource !== es) return;
       if (es.readyState === EventSource.CLOSED) {
         setSSEStatus("error", "连接已关闭");
       } else {
@@ -299,6 +301,8 @@
     for (const type of EVENT_TYPES) {
       es.addEventListener(type, (ev) => {
         if (String(state.selectedId) !== String(id)) return;
+        // 区分服务端推送的 `event: error`（MessageEvent，ev.data 为字符串）与浏览器原生断连 Event（ev.data 为 undefined）
+        if (type === "error" && typeof ev.data !== "string") return;
         let data = {};
         try {
           data = JSON.parse(ev.data || "{}");

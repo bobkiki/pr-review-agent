@@ -85,6 +85,14 @@ class TempRepoWorkspaceTest(unittest.IsolatedAsyncioTestCase):
         self.assertIsNotNone(captured)
         self.assertFalse(captured.exists())
 
+    async def test_checkout_head_when_base_sha_provided(self) -> None:
+        # 同时传入 base_sha 时，拉取 base 会覆盖 FETCH_HEAD；必须仍检出 head_sha
+        async with TempRepoWorkspace(
+            "testowner/demo", self.sha_b, self.cfg, base_sha=self.sha_a
+        ) as ws:
+            self.assertEqual(_git("rev-parse", "HEAD", cwd=ws), self.sha_b)
+            self.assertEqual((ws / "demo.txt").read_text(), "commit B\n")
+
     async def test_cleanup_on_exception(self) -> None:
         captured: Path | None = None
         with self.assertRaises(RuntimeError):

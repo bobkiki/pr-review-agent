@@ -1,9 +1,56 @@
 package byok
 
 import (
+	"errors"
+	"fmt"
+	"net/netip"
+	"net/url"
+	"strings"
 	"sync"
 	"time"
 )
+
+// ErrUnsafeBaseURL 表示用户传入的 BYOK BaseURL 不符合安全策略（防 SSRF）。
+var ErrUnsafeBaseURL = errors.New("unsafe byok_base_url")
+
+// ValidateBaseURL 校验用户自定义 BYOK BaseURL，阻止访问非 HTTPS、内网服务、环回地址与云元数据端点。
+func ValidateBaseURL(raw string) error {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return nil
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return fmt.Errorf("%w: URL 格式非法", ErrUnsafeBaseURL)
+	}
+	if !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("%w: 仅允许 https:// 协议", ErrUnsafeBaseURL)
+	}
+	if u.User != nil {
+		return fmt.Errorf("%w: 禁止在 URL 中内嵌账号密码", ErrUnsafeBaseURL)
+	}
+	host := strings.ToLower(strings.TrimSpace(u.Hostname()))
+	if host == "" {
+		return fmt.Errorf("%w: 缺少主机名", ErrUnsafeBaseURL)
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") ||
+		strings.HasSuffix(host, ".local") || strings.HasSuffix(host, ".internal") {
+		return fmt.Errorf("%w: 禁止访问本地或内网域名", ErrUnsafeBaseURL)
+	}
+	if addr, err := netip.ParseAddr(host); err == nil {
+		addr = addr.Unmap()
+		if addr.IsLoopback() || addr.IsPrivate() || addr.IsLinkLocalUnicast() ||
+			addr.IsLinkLocalMulticast() || addr.IsMulticast() || addr.IsUnspecified() {
+			return fmt.Errorf("%w: 禁止访问私网、环回或元数据 IP 地址", ErrUnsafeBaseURL)
+		}
+		return nil
+	}
+	// 拦截 Docker 内部单标签容器主机名（如 https://caddy、https://gateway、https://postgres）
+	if !strings.Contains(host, ".") {
+		return fmt.Errorf("%w: 主机名必须是合法公网域名", ErrUnsafeBaseURL)
+	}
+	return nil
+}
 
 // Credential 用户临时提供的 LLM 凭证，仅在内存中短暂保存，绝不落库或写日志。
 type Credential struct {

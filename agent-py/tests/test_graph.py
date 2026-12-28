@@ -247,6 +247,140 @@ class ReviewGraphTest(unittest.IsolatedAsyncioTestCase):
         prompts = [user for _, user in llm.calls]
         self.assertTrue(all("沙箱单测/Linter 失败报告" in p and "TestRun" in p for p in prompts))
 
+    async def test_tool_output_redacts_disk_secrets_and_streams_steps(self) -> None:
+        disk_secret = "sk-" + "DiskOnlySecret123456789"
+        (self.ws / "app" / "config.py").write_text(
+            f'import os\nSAFE = 1\nDISK_KEY = "{disk_secret}"\n'
+        )
+        diff = make_diff("app/config.py", [" import os", "+SAFE = 2"])
+        llm = FakeLLM(
+            {
+                "ToolDecision": [
+                    ToolDecision(
+                        need_more=True,
+                        tool_name="read_file_range",
+                        arguments={"path": "app/config.py", "start_line": 1, "end_line": 3},
+                    ),
+                    ToolDecision(need_more=False),
+                ],
+                "DraftReview": [DraftReview(summary="", findings=[])],
+            }
+        )
+        graph = build_review_graph(llm, max_tool_rounds=4)
+        observed_nodes: list[str] = []
+        final_state: dict = {}
+        async for update in graph.astream(
+            {
+                "repo_full_name": "owner/repo",
+                "pr_number": 9,
+                "head_sha": "ccc",
+                "workspace_path": str(self.ws),
+                "diff_text": diff,
+            },
+            stream_mode="updates",
+        ):
+            for node_name, delta in update.items():
+                observed_nodes.append(node_name)
+                if isinstance(delta, dict):
+                    final_state.update(delta)
+
+        # 验证显式条件边节点顺序：单步决策 -> 工具执行 -> 再决策 -> Draft -> Critic
+        self.assertEqual(
+            observed_nodes,
+            ["preprocess", "context_explorer", "tool_executor", "context_explorer", "draft_reviewer", "critic_filter"],
+        )
+        # 磁盘上未出现在 Diff 中的密钥通过工具读取后也必须被 DLP 脱敏，绝不进入状态或 Prompt
+        self.assertNotIn(disk_secret, json.dumps(final_state, ensure_ascii=False))
+        self.assertIn("[REDACTED_SECRET]", final_state["context"][0]["result"])
+        for _, prompt in llm.calls:
+            self.assertNotIn(disk_secret, prompt)
+
+    async def test_pre_redacted_diff_keeps_security_findings(self) -> None:
+        from app.secret_redactor import redact_diff
+
+        secret = "sk-" + "LiveSecretKey9876543210"
+        raw = make_diff("app/config.py", [f'+KEY = "{secret}"'])
+        redaction = redact_diff(raw)
+        security = [f.as_review_finding() for f in redaction.findings]
+        llm = FakeLLM(
+            {
+                "ToolDecision": [ToolDecision(need_more=False)],
+                "DraftReview": [DraftReview(summary="", findings=[])],
+            }
+        )
+        graph = build_review_graph(llm)
+        result = await graph.ainvoke(
+            {
+                "repo_full_name": "owner/repo",
+                "pr_number": 11,
+                "head_sha": "eee",
+                "workspace_path": str(self.ws),
+                "diff_text": redaction.redacted_text,
+                "pre_redacted": True,
+                "security_findings": security,
+            }
+        )
+        self.assertNotIn(secret, json.dumps(result, ensure_ascii=False))
+        self.assertEqual(len(result["final_findings"]), 1)
+        self.assertEqual(result["final_findings"][0]["category"], "security")
+        self.assertFalse(result["lgtm"])
+
+    async def test_checkpoint_mid_flight_true_resume(self) -> None:
+        from langgraph.checkpoint.memory import InMemorySaver
+
+        diff = make_diff("app/main.py", ["+def run():", "+    return 1"])
+
+        class CrashOnceLLM(FakeLLM):
+            def __init__(self, queues: dict[str, list]) -> None:
+                super().__init__(queues)
+                self.crashed = False
+
+            async def complete_json(self, system_prompt, user_prompt, schema, model=None, temperature=0.0):
+                # 第 1 轮工具已执行落 Checkpoint 后，在第 2 次探索决策时模拟进程崩溃
+                if schema.__name__ == "ToolDecision" and len(self.calls) == 1 and not self.crashed:
+                    self.crashed = True
+                    raise RuntimeError("simulated worker crash")
+                return await super().complete_json(system_prompt, user_prompt, schema, model=model, temperature=temperature)
+
+        llm = CrashOnceLLM(
+            {
+                "ToolDecision": [
+                    ToolDecision(
+                        need_more=True,
+                        tool_name="read_file_range",
+                        arguments={"path": "app/main.py", "start_line": 1, "end_line": 2},
+                    ),
+                    ToolDecision(need_more=False),
+                ],
+                "DraftReview": [DraftReview(summary="", findings=[])],
+            }
+        )
+        saver = InMemorySaver()
+        graph = build_review_graph(llm, checkpointer=saver, max_tool_rounds=4)
+        config = {"configurable": {"thread_id": "task_resume_demo"}}
+
+        with self.assertRaises(RuntimeError):
+            await graph.ainvoke(
+                {
+                    "repo_full_name": "owner/repo",
+                    "pr_number": 10,
+                    "head_sha": "ddd",
+                    "workspace_path": str(self.ws),
+                    "diff_text": diff,
+                },
+                config,
+            )
+
+        snap = await graph.aget_state(config)
+        self.assertEqual(snap.values["tool_rounds"], 1)
+        self.assertEqual(snap.next, ("context_explorer",))
+
+        # 断点续跑：传入 None 从中断节点继续执行，不重复跑 preprocess 和第 1 轮工具
+        resumed = await graph.ainvoke(None, config)
+        self.assertTrue(resumed["lgtm"])
+        self.assertEqual(resumed["tool_rounds"], 1)
+        self.assertEqual(len(llm.calls), 3)  # 第1轮决策 + 续跑后收口决策 + DraftReview
+
     async def test_postgres_checkpoint_persistence(self) -> None:
         dsn = os.environ.get(
             "POSTGRES_DSN",

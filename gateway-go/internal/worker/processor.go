@@ -145,15 +145,20 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		}
 	}
 
-	// 若上游未提供 Diff 路径，尝试从 GitHub API 拉取并落临时文件
-	if p.gh != nil && task.DiffPath == "" {
+	// 解析待审查 Diff 文本：优先读取本地预设 DiffPath，否则从 GitHub API 拉取并通过 gRPC 直接传输（避免跨容器临时文件路径失效）
+	diffText := ""
+	if task.DiffPath != "" {
+		if raw, err := os.ReadFile(task.DiffPath); err != nil {
+			slog.Warn("读取本地 DiffPath 失败", "task_no", task.TaskNo, "path", task.DiffPath, "error", err)
+		} else {
+			diffText = string(raw)
+		}
+	}
+	if diffText == "" && p.gh != nil && task.PRNumber > 0 {
 		if diff, err := p.gh.FetchPRDiff(execCtx, task.RepoFullName, task.PRNumber); err != nil {
-			slog.Warn("拉取 PR Diff 失败", "task_no", task.TaskNo, "error", err)
-		} else if f, err := os.CreateTemp("", "pr-diff-*.patch"); err == nil {
-			_, _ = f.WriteString(diff)
-			_ = f.Close()
-			task.DiffPath = f.Name()
-			defer os.Remove(f.Name())
+			slog.Warn("拉取 PR Diff 失败，将交由 Agent 工作区兜底生成", "task_no", task.TaskNo, "error", err)
+		} else {
+			diffText = diff
 		}
 	}
 
@@ -178,7 +183,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		}
 	}
 
-	out, err := p.runAgent(execCtx, &task, sandboxReport, byokCred)
+	out, err := p.runAgent(execCtx, &task, diffText, sandboxReport, byokCred)
 	finishedAt := time.Now()
 	durationMS := finishedAt.Sub(startedAt).Milliseconds()
 
@@ -210,8 +215,8 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		return nil
 	}
 
-	// 校验行号并回写 GitHub（未配置 token 时跳过）
-	if p.poster != nil {
+	// 校验行号并回写 GitHub（未配置 token 时跳过；游客 BYOK 隔离演示任务仅在观测台展示，不代发 GitHub PR 评论）
+	if p.poster != nil && task.EventType != "manual_byok" {
 		postRes, flags, postErr := p.poster.Post(execCtx, &task, out.summary, out.lgtm, out.findings, out.validLines)
 		if postErr != nil {
 			slog.Warn("回写 GitHub Review 失败", "task_no", task.TaskNo, "error", postErr)
@@ -291,7 +296,7 @@ func (p *Processor) isSuperseded(ctx context.Context, taskID uint64) bool {
 	return cur.Status == model.TaskSuperseded
 }
 
-func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, sandboxReport string, byokCred *byok.Credential) (agentOutput, error) {
+func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, diffText, sandboxReport string, byokCred *byok.Credential) (agentOutput, error) {
 	if p.agent == nil {
 		return agentOutput{}, errors.New("Agent gRPC 客户端未初始化")
 	}
@@ -306,6 +311,8 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask, sandbo
 		Model:         task.Model,
 		SandboxReport: sandboxReport,
 		Byok:          toProtoByok(byokCred),
+		TaskNo:        task.TaskNo,
+		DiffText:      diffText,
 	})
 	if err != nil {
 		return agentOutput{}, fmt.Errorf("调用 Agent 失败: %w", err)

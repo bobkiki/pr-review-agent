@@ -26,3 +26,38 @@ func TestStorePopOnceAndExpire(t *testing.T) {
 		t.Fatal("过期凭证应被清理")
 	}
 }
+
+func TestValidateBaseURLBlocksSSRF(t *testing.T) {
+	allowed := []string{
+		"",
+		"https://api.deepseek.com/v1",
+		"https://example.com/v1",
+		"https://dashscope.aliyuncs.com/compatible-mode/v1",
+	}
+	for _, u := range allowed {
+		if err := ValidateBaseURL(u); err != nil {
+			t.Fatalf("合法 BaseURL %q 不应被拦截: %v", u, err)
+		}
+	}
+
+	blocked := []string{
+		"http://api.deepseek.com/v1",
+		"http://169.254.169.254/latest/meta-data/",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://127.0.0.1:8080/v1",
+		"https://[::1]:8080/v1",
+		"https://10.0.0.8/v1",
+		"https://172.18.0.3:50051/v1",
+		"https://192.168.1.10/v1",
+		"https://localhost:11434/v1",
+		"https://gateway:8080/v1",
+		"https://postgres:5432",
+		"https://svc.internal/v1",
+		"https://user:secret@example.com/v1",
+	}
+	for _, u := range blocked {
+		if err := ValidateBaseURL(u); err == nil {
+			t.Fatalf("危险 BaseURL %q 应被 SSRF 策略拦截", u)
+		}
+	}
+}

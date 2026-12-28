@@ -8,17 +8,20 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import ipaddress
 import json
 import logging
 import os
 import time
 import uuid
 from pathlib import Path
+from urllib.parse import urlparse
 
 import grpc
 
 from app.graph import build_review_graph, open_checkpointer
 from app.llm import LLMClient
+from app.secret_redactor import redact_diff, redact_text
 from app.tracing import TracedLLMClient, get_tracer
 from app.workspace import TempRepoWorkspace, WorkspaceConfig
 from reviewer.v1 import reviewer_pb2, reviewer_pb2_grpc
@@ -37,6 +40,45 @@ _SEVERITY_MAP = {
 
 def _severity_value(name: str) -> int:
     return _SEVERITY_MAP.get((name or "").upper(), reviewer_pb2.SEVERITY_MEDIUM)
+
+
+def prepare_redacted_diff(raw_diff: str) -> tuple[str, list[dict]]:
+    """在 Diff 进入 LangGraph 状态图前完成 DLP 脱敏，防止原始密钥进入 Checkpoint。"""
+    redaction = redact_diff(raw_diff)
+    return redaction.redacted_text, [f.as_review_finding() for f in redaction.findings]
+
+
+def validate_byok_base_url(raw_url: str) -> str:
+    """二次校验 BYOK base_url，防止绕过网关直接调 gRPC 触发 SSRF。"""
+    raw = (raw_url or "").strip()
+    if not raw:
+        return ""
+    parsed = urlparse(raw)
+    if (parsed.scheme or "").lower() != "https":
+        raise ValueError("unsafe byok base_url: 仅允许 https:// 协议")
+    if parsed.username or parsed.password:
+        raise ValueError("unsafe byok base_url: 禁止内嵌认证信息")
+    host = (parsed.hostname or "").strip().lower()
+    if not host:
+        raise ValueError("unsafe byok base_url: 缺少主机名")
+    if host == "localhost" or host.endswith((".localhost", ".local", ".internal")):
+        raise ValueError("unsafe byok base_url: 禁止访问本地或内网域名")
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        if "." not in host:
+            raise ValueError("unsafe byok base_url: 主机名必须是合法公网域名") from None
+        return raw
+    if (
+        ip.is_private
+        or ip.is_loopback
+        or ip.is_link_local
+        or ip.is_multicast
+        or ip.is_reserved
+        or ip.is_unspecified
+    ):
+        raise ValueError("unsafe byok base_url: 禁止访问私网、环回或元数据 IP")
+    return raw
 
 
 class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
@@ -154,9 +196,10 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
         env_model = os.environ.get("LLM_MODEL", "deepseek-chat")
         fallback = os.environ.get("LLM_FALLBACK_MODEL") or None
         if request.HasField("byok") and request.byok.api_key:
+            safe_byok_base = validate_byok_base_url(request.byok.base_url)
             llm = LLMClient(
                 api_key=request.byok.api_key,
-                base_url=request.byok.base_url or env_base,
+                base_url=safe_byok_base or env_base,
                 model=request.model or env_model,
                 fallback_model=fallback,
             )
@@ -185,25 +228,51 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                     request.head_sha,
                     ws_cfg,
                     task_id=f"pr{request.pr_number}",
+                    base_sha=request.base_sha,
                 )
                 workspace_path = str(await ws_cm.__aenter__())
 
+            task_key = (getattr(request, "task_no", "") or "").strip() or (
+                f"{request.repo_full_name}#{request.pr_number}#{request.head_sha}"
+            )
+            graph = build_review_graph(llm, checkpointer=self._checkpointer, tracer=tracer)
+            config = {
+                "configurable": {"thread_id": task_key},
+                "recursion_limit": 50,
+            }
+
+            # 检查是否已有同 task_no 的 Checkpoint（用于 Worker 崩溃/重试后的真断点续跑）
+            existing_state = None
+            if self._checkpointer is not None:
+                try:
+                    snap = await graph.aget_state(config)
+                    if snap is not None and snap.values:
+                        existing_state = snap
+                except Exception:  # noqa: BLE001
+                    logger.warning("读取历史 Checkpoint 失败，将从头执行：thread_id=%s", task_key, exc_info=True)
+
             diff_text = ""
-            if request.diff_path:
-                diff_text = Path(request.diff_path).read_text(encoding="utf-8", errors="replace")
-            elif workspace_path and request.base_sha and request.head_sha:
-                proc = await asyncio.create_subprocess_exec(
-                    "git", "-C", workspace_path, "diff", f"{request.base_sha}...{request.head_sha}",
-                    stdout=asyncio.subprocess.PIPE,
-                    stderr=asyncio.subprocess.PIPE,
-                    env={**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"},
-                )
-                stdout, _ = await proc.communicate()
-                if proc.returncode == 0:
-                    diff_text = stdout.decode("utf-8", errors="replace")
+            security_findings: list[dict] = []
+            if existing_state is None:
+                raw_diff = await self._resolve_diff_text(request, workspace_path)
+                if not raw_diff.strip():
+                    msg = "未能获取到有效的 PR Diff 内容，拒绝在空变更上输出虚假 LGTM"
+                    yield make_event(
+                        {"error": reviewer_pb2.ReviewError(code="EMPTY_DIFF", message=msg, retryable=False)}
+                    )
+                    raise RuntimeError(msg)
+                diff_text, security_findings = prepare_redacted_diff(raw_diff)
+            else:
+                diff_text = str(existing_state.values.get("diff_text", "") or "")
+                security_findings = list(existing_state.values.get("security_findings", []) or [])
+
+            sandbox_report = request.sandbox_report
+            if sandbox_report:
+                # 沙箱失败报告可能包含测试输出中的凭证，入图/入 Checkpoint 前同样脱敏
+                sandbox_report = redact_text(sandbox_report).redacted_text
 
             initial_state = {
-                "task_id": f"pr-{request.pr_number}-{request.head_sha[:12]}",
+                "task_id": task_key,
                 "repo_full_name": request.repo_full_name,
                 "pr_number": request.pr_number,
                 "head_sha": request.head_sha,
@@ -212,7 +281,9 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                 "workspace_path": workspace_path,
                 "model": request.model or None,
                 "diff_text": diff_text,
-                "sandbox_report": request.sandbox_report,
+                "security_findings": security_findings,
+                "pre_redacted": True,
+                "sandbox_report": sandbox_report,
             }
 
             started = time.perf_counter()
@@ -225,6 +296,7 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                     "diff_chars": len(diff_text),
                     "sandbox_report": bool(request.sandbox_report),
                     "byok": bool(request.HasField("byok")),
+                    "resumed": existing_state is not None,
                 },
                 metadata={
                     "task_id": initial_state["task_id"],
@@ -237,31 +309,104 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
                 tags=["pr-review", "agent"],
             ) as root_span:
                 try:
-                    graph = build_review_graph(llm, checkpointer=self._checkpointer, tracer=tracer)
-                    thread_id = f"{request.repo_full_name}#{request.pr_number}#{request.head_sha}#{uuid.uuid4().hex[:8]}"
-                    config = {"configurable": {"thread_id": thread_id}}
-
-                    state: dict = dict(initial_state)
-                    async for update in graph.astream(initial_state, config, stream_mode="updates"):
-                        if context.cancelled():
-                            raise asyncio.CancelledError()
-                        for node, delta in update.items():
-                            if not isinstance(delta, dict):
-                                continue
-                            state.update(delta)
-                            content = self._node_summary(node, delta)
-                            yield make_event({"thinking": reviewer_pb2.ThinkingStep(stage=node, content=content)})
-                            if node == "context_explorer":
-                                for entry in delta.get("context", []):
-                                    yield make_event(
-                                        {
-                                            "tool_call": reviewer_pb2.ToolCall(
-                                                call_id=f"round-{entry.get('round', 0)}",
-                                                tool_name=str(entry.get("tool", "")),
-                                                arguments_json=json.dumps(entry.get("arguments", {}), ensure_ascii=False),
-                                            )
-                                        }
+                    stream_input: dict | None = initial_state
+                    if existing_state is not None:
+                        state = dict(existing_state.values)
+                        if existing_state.next:
+                            if workspace_path and state.get("workspace_path") != workspace_path:
+                                await graph.aupdate_state(config, {"workspace_path": workspace_path})
+                                state["workspace_path"] = workspace_path
+                            stream_input = None
+                            next_nodes = ",".join(existing_state.next)
+                            yield make_event(
+                                {
+                                    "thinking": reviewer_pb2.ThinkingStep(
+                                        stage="checkpoint_resume",
+                                        content=f"命中持久化断点（thread_id={task_key}），从节点 {next_nodes} 恢复续跑",
                                     )
+                                }
+                            )
+                        else:
+                            # 图已在前次尝试中执行到 END，直接回放最终结论，零重复 Token 消耗
+                            yield make_event(
+                                {
+                                    "thinking": reviewer_pb2.ThinkingStep(
+                                        stage="checkpoint_resume",
+                                        content=f"命中已完成断点快照（thread_id={task_key}），直接回放审查结果",
+                                    )
+                                }
+                            )
+                            stream_input = {}
+                    else:
+                        state = dict(initial_state)
+
+                    if stream_input != {}:
+                        async for update in graph.astream(stream_input, config, stream_mode="updates"):
+                            if context.cancelled():
+                                raise asyncio.CancelledError()
+                            for node, delta in update.items():
+                                if not isinstance(delta, dict):
+                                    continue
+                                state.update(delta)
+                                if node == "context_explorer":
+                                    pt = delta.get("pending_tool")
+                                    if isinstance(pt, dict) and pt.get("tool"):
+                                        rd = pt.get("round", 0)
+                                        reason = pt.get("reason") or f"准备调用 {pt.get('tool')}"
+                                        yield make_event(
+                                            {
+                                                "thinking": reviewer_pb2.ThinkingStep(
+                                                    stage="context_explorer",
+                                                    content=f"第 {rd} 轮上下文探索：{reason}",
+                                                )
+                                            }
+                                        )
+                                        yield make_event(
+                                            {
+                                                "tool_call": reviewer_pb2.ToolCall(
+                                                    call_id=f"round-{rd}",
+                                                    tool_name=str(pt.get("tool", "")),
+                                                    arguments_json=json.dumps(
+                                                        pt.get("arguments", {}), ensure_ascii=False
+                                                    ),
+                                                )
+                                            }
+                                        )
+                                    else:
+                                        yield make_event(
+                                            {
+                                                "thinking": reviewer_pb2.ThinkingStep(
+                                                    stage="context_explorer",
+                                                    content=f"上下文探索完成，累计调用工具 {state.get('tool_rounds', 0)} 轮",
+                                                )
+                                            }
+                                        )
+                                elif node == "tool_executor":
+                                    ctx_list = delta.get("context") or []
+                                    if ctx_list:
+                                        entry = ctx_list[-1]
+                                        rd = entry.get("round", 0)
+                                        res_payload = (
+                                            entry.get("result")
+                                            if "result" in entry
+                                            else json.dumps(
+                                                {"error": entry.get("error", "unknown")}, ensure_ascii=False
+                                            )
+                                        )
+                                        is_err = bool(entry.get("error") or entry.get("is_error"))
+                                        yield make_event(
+                                            {
+                                                "tool_result": reviewer_pb2.ToolResult(
+                                                    call_id=f"round-{rd}",
+                                                    tool_name=str(entry.get("tool", "")),
+                                                    result_json=str(res_payload or ""),
+                                                    is_error=is_err,
+                                                )
+                                            }
+                                        )
+                                else:
+                                    content = self._node_summary(node, delta)
+                                    yield make_event({"thinking": reviewer_pb2.ThinkingStep(stage=node, content=content)})
 
                     final_findings = state.get("final_findings", [])
                     findings_proto = [
@@ -321,6 +466,48 @@ class ReviewerServicer(reviewer_pb2_grpc.ReviewerServicer):
         finally:
             if ws_cm is not None:
                 await ws_cm.__aexit__(None, None, None)
+
+    @staticmethod
+    async def _resolve_diff_text(request, workspace_path: str) -> str:
+        raw_inline = getattr(request, "diff_text", "") or ""
+        if raw_inline.strip():
+            return raw_inline
+
+        if request.diff_path:
+            p = Path(request.diff_path)
+            if p.is_file():
+                text = p.read_text(encoding="utf-8", errors="replace")
+                if text.strip():
+                    return text
+            else:
+                logger.warning("diff_path 不存在（可能跨容器隔离）：%s，改用 Git 工作区提取 Diff", request.diff_path)
+
+        if not workspace_path or not request.head_sha:
+            return ""
+
+        git_env = {**os.environ, "GIT_OPTIONAL_LOCKS": "0", "GIT_TERMINAL_PROMPT": "0"}
+        candidates: list[list[str]] = []
+        if request.base_sha:
+            candidates.append(["diff", f"{request.base_sha}...{request.head_sha}"])
+            candidates.append(["diff", f"{request.base_sha}..{request.head_sha}"])
+        candidates.append(["show", "--format=", "--patch", "--unified=3", request.head_sha])
+
+        for git_args in candidates:
+            proc = await asyncio.create_subprocess_exec(
+                "git",
+                "-C",
+                workspace_path,
+                *git_args,
+                stdout=asyncio.subprocess.PIPE,
+                stderr=asyncio.subprocess.PIPE,
+                env=git_env,
+            )
+            stdout, _ = await proc.communicate()
+            if proc.returncode == 0:
+                text = stdout.decode("utf-8", errors="replace")
+                if text.strip():
+                    return text
+        return ""
 
     @staticmethod
     def _node_summary(node: str, delta: dict) -> str:

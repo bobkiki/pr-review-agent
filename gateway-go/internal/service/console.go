@@ -150,12 +150,16 @@ func (s *TaskService) GetStats(ctx context.Context) (*TaskStats, error) {
 
 // ManualTaskParams Web 控制台手动触发审查的参数。
 type ManualTaskParams struct {
-	RepoFullName string
-	PRNumber     int
-	HeadSHA      string
-	BaseSHA      string
-	Model        string
-	SkipBudget   bool // BYOK 任务跳过服务端每日预算检查
+	RepoFullName   string
+	PRNumber       int
+	HeadSHA        string
+	BaseSHA        string
+	Model          string
+	EventType      string             // 默认 "manual"；游客 BYOK 为 "manual_byok"
+	SkipBudget     bool               // BYOK 任务跳过服务端每日预算检查
+	AllowSupersede bool               // 仅管理员触发允许抢占同 PR 活跃任务
+	BeforeEnqueue  func(taskID uint64) // 在 DB 创建后、Redis 入队前同步执行（消除 BYOK 读写竞态）
+	OnRollback     func(taskID uint64) // 入队失败时的内存状态清理回调
 }
 
 // CreateManualTask 创建手动审查任务并投递到队列。
@@ -175,21 +179,34 @@ func (s *TaskService) CreateManualTask(ctx context.Context, p ManualTaskParams) 
 		return nil, err
 	}
 
+	eventType := strings.TrimSpace(p.EventType)
+	if eventType == "" {
+		eventType = "manual"
+	}
+
 	task := &model.ReviewTask{
 		TaskNo:       "task_" + uuid.NewString(),
 		RepoFullName: p.RepoFullName,
 		PRNumber:     p.PRNumber,
 		HeadSHA:      p.HeadSHA,
 		BaseSHA:      p.BaseSHA,
-		EventType:    "manual",
+		EventType:    eventType,
 		Status:       model.TaskPending,
 		Model:        p.Model,
 	}
 	if err := s.db.WithContext(ctx).Create(task).Error; err != nil {
 		return nil, fmt.Errorf("创建手动审查任务失败: %w", err)
 	}
-	s.supersedeOldTasks(ctx, p.RepoFullName, p.PRNumber, p.HeadSHA)
+	if p.BeforeEnqueue != nil {
+		p.BeforeEnqueue(task.ID)
+	}
+	if p.AllowSupersede {
+		s.supersedeOldTasks(ctx, p.RepoFullName, p.PRNumber, p.HeadSHA)
+	}
 	if err := queue.Enqueue(ctx, s.rdb, task.ID); err != nil {
+		if p.OnRollback != nil {
+			p.OnRollback(task.ID)
+		}
 		_ = s.db.WithContext(ctx).Unscoped().Delete(task).Error
 		return nil, fmt.Errorf("任务入队失败: %w", err)
 	}

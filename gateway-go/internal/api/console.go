@@ -152,9 +152,15 @@ func (h *ConsoleHandler) TriggerReview(c *gin.Context) {
 		return
 	}
 	byokBase := strings.TrimSpace(req.BYOKBaseURL)
-	if byokKey != "" && h.byok == nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": "BYOK 通道未初始化"})
-		return
+	if byokKey != "" {
+		if h.byok == nil {
+			c.JSON(http.StatusInternalServerError, gin.H{"error": "BYOK 通道未初始化"})
+			return
+		}
+		if err := byok.ValidateBaseURL(byokBase); err != nil {
+			c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+			return
+		}
 	}
 
 	headSHA := strings.TrimSpace(req.HeadSHA)
@@ -171,14 +177,31 @@ func (h *ConsoleHandler) TriggerReview(c *gin.Context) {
 		headSHA = sha
 	}
 
-	task, err := h.svc.CreateManualTask(c.Request.Context(), service.ManualTaskParams{
-		RepoFullName: req.RepoFullName,
-		PRNumber:     req.PRNumber,
-		HeadSHA:      headSHA,
-		BaseSHA:      strings.TrimSpace(req.BaseSHA),
-		Model:        strings.TrimSpace(req.Model),
-		SkipBudget:   byokKey != "",
-	})
+	eventType := "manual"
+	if !adminOK && byokKey != "" {
+		eventType = "manual_byok"
+	}
+	params := service.ManualTaskParams{
+		RepoFullName:   req.RepoFullName,
+		PRNumber:       req.PRNumber,
+		HeadSHA:        headSHA,
+		BaseSHA:        strings.TrimSpace(req.BaseSHA),
+		Model:          strings.TrimSpace(req.Model),
+		EventType:      eventType,
+		SkipBudget:     byokKey != "",
+		AllowSupersede: adminOK,
+	}
+	if byokKey != "" {
+		cred := byok.Credential{APIKey: byokKey, BaseURL: byokBase}
+		params.BeforeEnqueue = func(taskID uint64) {
+			h.byok.Put(taskID, cred)
+		}
+		params.OnRollback = func(taskID uint64) {
+			h.byok.Delete(taskID)
+		}
+	}
+
+	task, err := h.svc.CreateManualTask(c.Request.Context(), params)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrInvalidInput):
@@ -189,9 +212,6 @@ func (h *ConsoleHandler) TriggerReview(c *gin.Context) {
 		return
 	}
 
-	if byokKey != "" {
-		h.byok.Put(task.ID, byok.Credential{APIKey: byokKey, BaseURL: byokBase})
-	}
 	c.JSON(http.StatusAccepted, gin.H{
 		"task_id":    task.ID,
 		"task_no":    task.TaskNo,

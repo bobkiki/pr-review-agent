@@ -20,6 +20,8 @@ message StartReviewRequest {
   string model = 7;          // 可选：覆盖默认模型
   ByokCredential byok = 8;   // 可选：用户自带凭证，仅内存透传，不落库
   string sandbox_report = 9; // 可选：沙箱单测/Linter 失败报告，供 Agent 定位根因
+  string task_no = 10;       // 网关唯一任务编号，作为确定性 Checkpoint thread_id 支持断点续跑
+  string diff_text = 11;     // 直接通过 gRPC 传递 Unified Diff 内容，避免跨容器文件路径隔离
 }
 
 message ByokCredential {

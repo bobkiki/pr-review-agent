@@ -1,11 +1,12 @@
 """M2.5 LangGraph 状态图编排与 Checkpoint 持久化。
 
-状态图：Preprocess -> ContextExplorer -> DraftReviewer -> CriticFilter
+状态图（显式条件边循环）：
+Preprocess -> ContextExplorer -(需要工具?)-> ToolExecutor -> (未满上限回 ContextExplorer / 满上限进 DraftReviewer)
+                              -(无需工具)-> DraftReviewer -> CriticFilter -> END
 """
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from contextlib import asynccontextmanager
@@ -15,12 +16,11 @@ from typing import Any, TypedDict
 from langgraph.graph import END, START, StateGraph
 from pydantic import BaseModel, Field
 
-from app import code_tools
-from app.tracing import Tracer, get_tracer
-
 from app.diff_parser import parse_and_trim_diff
 from app.llm import LLMClient, LLMResult
-from app.secret_redactor import redact_diff
+from app.secret_redactor import redact_diff, redact_text
+from app.tracing import Tracer, get_tracer
+from mcp_server import build_mcp_server
 
 logger = logging.getLogger(__name__)
 
@@ -53,7 +53,9 @@ class ReviewState(TypedDict, total=False):
     valid_right_lines: dict[str, list[int]]
     skipped_summary: str
     security_findings: list[dict[str, Any]]
-    # ContextExplorer 产物
+    pre_redacted: bool  # 上游已完成 DLP 脱敏（避免原始密钥进入 Checkpoint）
+    # ContextExplorer <-> ToolExecutor 循环产物
+    pending_tool: dict[str, Any] | None
     context: list[dict[str, Any]]
     tool_rounds: int
     tool_cache: dict[str, str]
@@ -127,21 +129,21 @@ def _build_prompt_diff(parsed_files) -> str:
     return "\n".join(parts)
 
 
-def _execute_tool(workspace: str, tool_name: str, arguments: dict[str, Any]) -> str:
+async def _execute_tool_via_mcp(workspace: str, tool_name: str, arguments: dict[str, Any]) -> str:
+    """通过任务隔离的 MCPServer 实例调用工具，并在出口执行二次 DLP 脱敏兜底。"""
     allowed = ALLOWED_TOOLS.get(tool_name)
     if allowed is None:
         return json.dumps({"error": f"未知工具：{tool_name}"}, ensure_ascii=False)
     kwargs = {k: v for k, v in arguments.items() if k in allowed and v is not None}
-    root = Path(workspace)
-    if tool_name == "read_file_range":
-        result = code_tools.read_file_range(root, **kwargs)
-    elif tool_name == "search_symbol_references":
-        result = code_tools.search_symbol_references(root, **kwargs)
-    elif tool_name == "get_symbol_definition":
-        result = code_tools.get_symbol_definition(root, **kwargs)
-    else:
-        result = code_tools.get_git_history(root, **kwargs)
-    return json.dumps(result, ensure_ascii=False)
+    mcp_srv = build_mcp_server(Path(workspace))
+    call_res = await mcp_srv.call_tool(tool_name, kwargs)
+    raw_text = ""
+    if getattr(call_res, "content", None):
+        first = call_res.content[0]
+        raw_text = getattr(first, "text", "") or ""
+    if not raw_text:
+        raw_text = json.dumps({"error": "MCP 工具未返回内容"}, ensure_ascii=False)
+    return redact_text(raw_text).redacted_text
 
 
 # ---------- 节点实现 ----------
@@ -153,20 +155,26 @@ def make_preprocess_node(max_files: int = 15):
         if not raw and state.get("diff_path"):
             raw = Path(state["diff_path"]).read_text(encoding="utf-8", errors="replace")
 
-        # 外发前先脱敏，再裁剪并生成合法行号映射
-        redaction = redact_diff(raw)
-        security_findings = [f.as_review_finding() for f in redaction.findings]
-        parsed = parse_and_trim_diff(redaction.redacted_text, max_files=max_files)
+        # 外发前先脱敏，再裁剪并生成合法行号映射；
+        # 若上游（gRPC Server）已在进入状态图前完成脱敏，则直接复用其安全告警，
+        # 避免原始 Diff（含密钥）被 LangGraph Checkpointer 持久化到 PostgreSQL。
+        if state.get("pre_redacted"):
+            redacted_text = raw
+            security_findings = list(state.get("security_findings", []))
+        else:
+            redaction = redact_diff(raw)
+            security_findings = [f.as_review_finding() for f in redaction.findings]
+            redacted_text = redaction.redacted_text
+        parsed = parse_and_trim_diff(redacted_text, max_files=max_files)
         prompt_diff = _build_prompt_diff(parsed.files)
-        valid_lines = {
-            f.path: sorted(f.valid_right_lines) for f in parsed.files
-        }
+        valid_lines = {f.path: sorted(f.valid_right_lines) for f in parsed.files}
         return {
             "diff_text": prompt_diff[:MAX_DIFF_PROMPT_CHARS],
             "valid_right_lines": valid_lines,
             "skipped_summary": parsed.skipped_summary(),
             "security_findings": security_findings,
             "sandbox_report": state.get("sandbox_report", ""),
+            "pending_tool": None,
             "context": [],
             "tool_rounds": 0,
             "tool_cache": {},
@@ -197,7 +205,7 @@ def _explorer_prompt(state: ReviewState, context: list[dict[str, Any]]) -> str:
 
 
 EXPLORER_SYSTEM = (
-    "你是一个代码审查上下文探索助手。你可以调用以下只读工具：\n"
+    "你是一个代码审查上下文探索助手。你可以调用以下只读 MCP 工具：\n"
     "- read_file_range(path, start_line, end_line)：读取文件指定行区间\n"
     "- search_symbol_references(symbol, max_results)：检索符号跨文件引用\n"
     "- get_symbol_definition(symbol, path)：提取 Go/Python 函数/结构体/类定义\n"
@@ -210,82 +218,135 @@ EXPLORER_SYSTEM = (
 def make_context_explorer_node(
     llm: LLMClient,
     max_tool_rounds: int = MAX_TOOL_ROUNDS,
-    tracer: Tracer | None = None,
 ):
+    """单步探索决策节点：决定是否发起下一轮 MCP 工具调用，由条件边路由到 tool_executor 或 draft_reviewer。"""
+
     async def context_explorer(state: ReviewState) -> dict[str, Any]:
-        workspace = state.get("workspace_path", "")
-        context: list[dict[str, Any]] = list(state.get("context", []))
-        cache: dict[str, str] = dict(state.get("tool_cache", {}))
         rounds = int(state.get("tool_rounds", 0))
+        if rounds >= max_tool_rounds:
+            return {"pending_tool": None}
+
+        context: list[dict[str, Any]] = list(state.get("context", []))
         usage: dict[str, Any] = dict(state.get("token_usage", {}))
 
-        while rounds < max_tool_rounds:
-            result = await llm.complete_json(
-                EXPLORER_SYSTEM,
-                _explorer_prompt(state, context),
-                ToolDecision,
-                model=state.get("model") or None,
-            )
-            usage = _merge_usage(usage, result)
-            decision: ToolDecision = result.data  # type: ignore[assignment]
-            if not decision.need_more or not decision.tool_name:
-                break
-
-            rounds += 1
-            tool_name = decision.tool_name
-            arguments = decision.arguments or {}
-            if tool_name not in ALLOWED_TOOLS:
-                context.append(
-                    {"round": rounds, "tool": tool_name, "error": f"未知工具：{tool_name}", "reason": decision.reason}
-                )
-                continue
-
-            cache_key = f"{tool_name}:{json.dumps(arguments, sort_keys=True, ensure_ascii=False)}"
-            if cache_key in cache:
-                context.append(
-                    {
-                        "round": rounds,
-                        "tool": tool_name,
-                        "arguments": arguments,
-                        "cached": True,
-                        "result": cache[cache_key],
-                        "note": "重复调用，已直接返回缓存结果，请推进下一步",
-                    }
-                )
-                continue
-
-            if not workspace or not Path(workspace).is_dir():
-                tool_result = json.dumps({"error": "工作区不可用"}, ensure_ascii=False)
-            else:
-                try:
-                    active_tracer = tracer if tracer is not None else get_tracer()
-                    with active_tracer.span(
-                        f"tool.{tool_name}",
-                        as_type="tool",
-                        input=arguments,
-                        metadata={"round": rounds, "tool": tool_name},
-                    ) as tool_span:
-                        tool_result = await asyncio.to_thread(_execute_tool, workspace, tool_name, arguments)
-                        tool_span.update(
-                            output=tool_result[:MAX_TOOL_RESULT_CHARS],
-                            metadata={"round": rounds, "tool": tool_name},
-                        )
-                except Exception as exc:  # noqa: BLE001
-                    tool_result = json.dumps({"error": str(exc)}, ensure_ascii=False)
-            tool_result = tool_result[:MAX_TOOL_RESULT_CHARS]
-            cache[cache_key] = tool_result
-            context.append(
-                {"round": rounds, "tool": tool_name, "arguments": arguments, "result": tool_result}
-            )
+        result = await llm.complete_json(
+            EXPLORER_SYSTEM,
+            _explorer_prompt(state, context),
+            ToolDecision,
+            model=state.get("model") or None,
+        )
+        usage = _merge_usage(usage, result)
+        decision: ToolDecision = result.data  # type: ignore[assignment]
+        if not decision.need_more or not decision.tool_name:
+            return {"pending_tool": None, "token_usage": usage}
 
         return {
-            "context": context,
-            "tool_rounds": rounds,
-            "tool_cache": cache,
+            "pending_tool": {
+                "round": rounds + 1,
+                "tool": decision.tool_name,
+                "arguments": decision.arguments or {},
+                "reason": decision.reason,
+            },
             "token_usage": usage,
         }
 
     return context_explorer
+
+
+def make_tool_executor_node(tracer: Tracer | None = None):
+    """单步 MCP 工具执行节点：每次只执行 1 轮工具调用并落 Checkpoint，实现真正的流式工具事件输出。"""
+
+    async def tool_executor(state: ReviewState) -> dict[str, Any]:
+        pending = state.get("pending_tool")
+        if not pending:
+            return {"pending_tool": None}
+
+        workspace = state.get("workspace_path", "")
+        context: list[dict[str, Any]] = list(state.get("context", []))
+        cache: dict[str, str] = dict(state.get("tool_cache", {}))
+        rounds = int(pending.get("round") or (int(state.get("tool_rounds", 0)) + 1))
+        tool_name = str(pending.get("tool", ""))
+        arguments = pending.get("arguments") or {}
+        reason = str(pending.get("reason", ""))
+
+        if tool_name not in ALLOWED_TOOLS:
+            context.append(
+                {"round": rounds, "tool": tool_name, "arguments": arguments, "error": f"未知工具：{tool_name}", "reason": reason}
+            )
+            return {
+                "pending_tool": None,
+                "context": context,
+                "tool_rounds": rounds,
+                "tool_cache": cache,
+            }
+
+        cache_key = f"{tool_name}:{json.dumps(arguments, sort_keys=True, ensure_ascii=False)}"
+        if cache_key in cache:
+            context.append(
+                {
+                    "round": rounds,
+                    "tool": tool_name,
+                    "arguments": arguments,
+                    "cached": True,
+                    "result": cache[cache_key],
+                    "note": "重复调用，已直接返回缓存结果，请推进下一步",
+                }
+            )
+            return {
+                "pending_tool": None,
+                "context": context,
+                "tool_rounds": rounds,
+                "tool_cache": cache,
+            }
+
+        is_err = False
+        if not workspace or not Path(workspace).is_dir():
+            tool_result = json.dumps({"error": "工作区不可用"}, ensure_ascii=False)
+            is_err = True
+        else:
+            try:
+                active_tracer = tracer if tracer is not None else get_tracer()
+                with active_tracer.span(
+                    f"tool.{tool_name}",
+                    as_type="tool",
+                    input=arguments,
+                    metadata={"round": rounds, "tool": tool_name},
+                ) as tool_span:
+                    tool_result = await _execute_tool_via_mcp(workspace, tool_name, arguments)
+                    tool_span.update(
+                        output=tool_result[:MAX_TOOL_RESULT_CHARS],
+                        metadata={"round": rounds, "tool": tool_name},
+                    )
+                try:
+                    parsed_res = json.loads(tool_result)
+                    if isinstance(parsed_res, dict) and "error" in parsed_res:
+                        is_err = True
+                except ValueError:
+                    pass
+            except Exception as exc:  # noqa: BLE001
+                tool_result = json.dumps({"error": str(exc)}, ensure_ascii=False)
+                is_err = True
+
+        tool_result = tool_result[:MAX_TOOL_RESULT_CHARS]
+        cache[cache_key] = tool_result
+        entry: dict[str, Any] = {
+            "round": rounds,
+            "tool": tool_name,
+            "arguments": arguments,
+            "result": tool_result,
+        }
+        if is_err:
+            entry["is_error"] = True
+        context.append(entry)
+
+        return {
+            "pending_tool": None,
+            "context": context,
+            "tool_rounds": rounds,
+            "tool_cache": cache,
+        }
+
+    return tool_executor
 
 
 DRAFT_SYSTEM = (
@@ -423,6 +484,10 @@ def _node_trace_input(name: str, state: dict[str, Any]) -> dict[str, Any]:
     elif name == "context_explorer":
         base["context_entries"] = len(state.get("context", []) or [])
         base["tool_rounds"] = state.get("tool_rounds", 0)
+    elif name == "tool_executor":
+        pt = state.get("pending_tool") or {}
+        base["tool"] = pt.get("tool", "")
+        base["round"] = pt.get("round", 0)
     elif name == "draft_reviewer":
         base["files"] = len(state.get("valid_right_lines", {}) or {})
     elif name == "critic_filter":
@@ -438,10 +503,15 @@ def _node_trace_output(name: str, out: dict[str, Any]) -> dict[str, Any]:
             "skipped_summary": out.get("skipped_summary", ""),
         }
     if name == "context_explorer":
+        pt = out.get("pending_tool")
+        return {
+            "next_tool": pt.get("tool") if isinstance(pt, dict) else None,
+            "token_usage": out.get("token_usage", {}),
+        }
+    if name == "tool_executor":
         return {
             "tool_rounds": out.get("tool_rounds", 0),
             "context_entries": len(out.get("context", []) or []),
-            "token_usage": out.get("token_usage", {}),
         }
     if name == "draft_reviewer":
         return {
@@ -483,21 +553,47 @@ def build_review_graph(
 
         return wrapped
 
+    def route_after_explorer(state: ReviewState) -> str:
+        if state.get("pending_tool"):
+            return "tool_executor"
+        return "draft_reviewer"
+
+    def route_after_tool(state: ReviewState) -> str:
+        if int(state.get("tool_rounds", 0)) >= max_tool_rounds:
+            return "draft_reviewer"
+        return "context_explorer"
+
     builder = StateGraph(ReviewState)
     builder.add_node("preprocess", traced_node("preprocess", make_preprocess_node(max_files=max_files)))
     builder.add_node(
         "context_explorer",
         traced_node(
             "context_explorer",
-            make_context_explorer_node(llm, max_tool_rounds=max_tool_rounds, tracer=active_tracer),
+            make_context_explorer_node(llm, max_tool_rounds=max_tool_rounds),
         ),
     )
+    builder.add_node(
+        "tool_executor",
+        traced_node("tool_executor", make_tool_executor_node(tracer=active_tracer)),
+    )
     builder.add_node("draft_reviewer", traced_node("draft_reviewer", make_draft_reviewer_node(llm)))
-    builder.add_node("critic_filter", traced_node("critic_filter", make_critic_filter_node(llm, confidence_threshold=confidence_threshold)))
+    builder.add_node(
+        "critic_filter",
+        traced_node("critic_filter", make_critic_filter_node(llm, confidence_threshold=confidence_threshold)),
+    )
 
     builder.add_edge(START, "preprocess")
     builder.add_edge("preprocess", "context_explorer")
-    builder.add_edge("context_explorer", "draft_reviewer")
+    builder.add_conditional_edges(
+        "context_explorer",
+        route_after_explorer,
+        {"tool_executor": "tool_executor", "draft_reviewer": "draft_reviewer"},
+    )
+    builder.add_conditional_edges(
+        "tool_executor",
+        route_after_tool,
+        {"context_explorer": "context_explorer", "draft_reviewer": "draft_reviewer"},
+    )
     builder.add_edge("draft_reviewer", "critic_filter")
     builder.add_edge("critic_filter", END)
     return builder.compile(checkpointer=checkpointer)

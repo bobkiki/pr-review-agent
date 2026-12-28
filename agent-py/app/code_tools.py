@@ -10,6 +10,7 @@ import os
 import subprocess
 from pathlib import Path
 
+from app import secret_redactor
 from tree_sitter import Language, Parser
 import tree_sitter_go
 import tree_sitter_python
@@ -83,7 +84,8 @@ def read_file_range(
         raise ValueError("end_line 不能小于 start_line")
     end = min(requested_end, total, start_line + max_lines - 1)
     truncated = end < min(requested_end, total)
-    content = "\n".join(f"{i}: {lines[i - 1]}" for i in range(start_line, end + 1))
+    numbered = "\n".join(f"{i}: {lines[i - 1]}" for i in range(start_line, end + 1))
+    content = secret_redactor.redact_text(numbered, file_path=path).redacted_text
     return {
         "path": path,
         "start_line": start_line,
@@ -134,7 +136,8 @@ def search_symbol_references(
             rel = str(file_abs_path.relative_to(root_path))
         except ValueError:
             continue
-        results.append({"path": rel, "line": int(lineno), "text": text.strip()})
+        safe_text = secret_redactor.redact_text(text.strip(), file_path=rel).redacted_text
+        results.append({"path": rel, "line": int(lineno), "text": safe_text})
         if len(results) >= max_results:
             break
     return {"symbol": symbol, "count": len(results), "results": results}
@@ -167,7 +170,8 @@ def _extract_definitions(file_path: Path, source: bytes, symbol: str) -> list[di
         # Go 的 type 声明：type_spec 不包含 `type` 关键字，需要带上父节点
         if node.parent is not None and node.parent.type == "type_declaration":
             start_node = node.parent
-        text = source[start_node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+        raw_text = source[start_node.start_byte:node.end_byte].decode("utf-8", errors="replace")
+        text = secret_redactor.redact_text(raw_text, file_path=str(file_path)).redacted_text
         out.append(
             {
                 "path": _rel(Path.cwd(), file_path),  # 占位，调用方会覆盖
@@ -286,7 +290,8 @@ def get_git_history(
 
     def parse_commit_line(line: str) -> dict:
         sha, author, date, subject = line.split("\x1f", 3)
-        return {"sha": sha, "author": author, "date": date, "subject": subject}
+        safe_subject = secret_redactor.redact_text(subject).redacted_text
+        return {"sha": sha, "author": author, "date": date, "subject": safe_subject}
 
     if rel_path and start_line and end_line:
         if start_line < 1 or end_line < start_line:

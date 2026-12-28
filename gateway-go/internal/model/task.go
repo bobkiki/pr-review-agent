@@ -38,8 +38,9 @@ type ReviewTask struct {
 	// DeliveryID 为 GitHub Webhook 的 X-GitHub-Delivery，用于幂等去重；手动任务为 NULL。
 	DeliveryID *string `gorm:"size:128;uniqueIndex"`
 
-	Status TaskStatus `gorm:"size:32;not null;index"`
-	Model  string     `gorm:"size:128"`
+	Status     TaskStatus `gorm:"size:32;not null;index"`
+	Model      string     `gorm:"size:128"`
+	RetryCount int        `gorm:"not null;default:0"` // Worker 崩溃/失联后的自动重试次数
 
 	DiffPath      string `gorm:"size:512"`
 	WorkspacePath string `gorm:"size:512"`

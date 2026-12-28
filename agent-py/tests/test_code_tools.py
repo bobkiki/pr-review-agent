@@ -136,6 +136,26 @@ class CodeToolsTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             code_tools.get_symbol_definition(self.root, "foo", "../app.py")
 
+    def test_tools_redact_secrets_before_returning(self) -> None:
+        leaked_sk = "sk-" + "LiveSecretKey9876543210"
+        leaked_dsn = "postgres://admin:Sup3rS3cretPw@db.example.com:5432/prod"
+        (self.root / "secrets.py").write_text(
+            f'def connect_db():\n    key = "{leaked_sk}"\n    dsn = "{leaked_dsn}"\n    return dsn\n'
+        )
+        r1 = code_tools.read_file_range(self.root, "secrets.py", 1, 4)
+        self.assertNotIn(leaked_sk, r1["content"])
+        self.assertNotIn("Sup3rS3cretPw", r1["content"])
+        self.assertIn("[REDACTED_SECRET]", r1["content"])
+
+        r2 = code_tools.search_symbol_references(self.root, "leaked_sk")
+        # 即使按文本行返回，也不得暴露真实密钥
+        r3 = code_tools.get_symbol_definition(self.root, "connect_db", "secrets.py")
+        self.assertEqual(r3["count"], 1)
+        self.assertNotIn(leaked_sk, r3["definitions"][0]["text"])
+        self.assertNotIn("Sup3rS3cretPw", r3["definitions"][0]["text"])
+        self.assertIn("[REDACTED_SECRET]", r3["definitions"][0]["text"])
+        _ = r2
+
 
 class MCPServerSmokeTest(unittest.IsolatedAsyncioTestCase):
     async def test_list_and_call_tools(self) -> None:

@@ -90,6 +90,8 @@ type StartReviewRequest struct {
 	Model         string                 `protobuf:"bytes,7,opt,name=model,proto3" json:"model,omitempty"`                                      // 可选：覆盖默认模型
 	Byok          *ByokCredential        `protobuf:"bytes,8,opt,name=byok,proto3" json:"byok,omitempty"`                                        // 可选：用户自带凭证，仅内存透传，不落库
 	SandboxReport string                 `protobuf:"bytes,9,opt,name=sandbox_report,json=sandboxReport,proto3" json:"sandbox_report,omitempty"` // 可选：沙箱单测/Linter 失败报告，供 Agent 定位根因
+	TaskNo        string                 `protobuf:"bytes,10,opt,name=task_no,json=taskNo,proto3" json:"task_no,omitempty"`                     // 网关唯一任务编号，作为确定性 Checkpoint thread_id 支持断点续跑
+	DiffText      string                 `protobuf:"bytes,11,opt,name=diff_text,json=diffText,proto3" json:"diff_text,omitempty"`               // 直接通过 gRPC 传递 Unified Diff 内容，避免跨容器文件路径隔离
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -183,6 +185,20 @@ func (x *StartReviewRequest) GetByok() *ByokCredential {
 func (x *StartReviewRequest) GetSandboxReport() string {
 	if x != nil {
 		return x.SandboxReport
+	}
+	return ""
+}
+
+func (x *StartReviewRequest) GetTaskNo() string {
+	if x != nil {
+		return x.TaskNo
+	}
+	return ""
+}
+
+func (x *StartReviewRequest) GetDiffText() string {
+	if x != nil {
+		return x.DiffText
 	}
 	return ""
 }
@@ -934,7 +950,7 @@ var File_reviewer_v1_reviewer_proto protoreflect.FileDescriptor
 
 const file_reviewer_v1_reviewer_proto_rawDesc = "" +
 	"\n" +
-	"\x1areviewer/v1/reviewer.proto\x12\vreviewer.v1\"\xbf\x02\n" +
+	"\x1areviewer/v1/reviewer.proto\x12\vreviewer.v1\"\xf5\x02\n" +
 	"\x12StartReviewRequest\x12$\n" +
 	"\x0erepo_full_name\x18\x01 \x01(\tR\frepoFullName\x12\x1b\n" +
 	"\tpr_number\x18\x02 \x01(\x05R\bprNumber\x12\x19\n" +
@@ -944,7 +960,10 @@ const file_reviewer_v1_reviewer_proto_rawDesc = "" +
 	"\x0eworkspace_path\x18\x06 \x01(\tR\rworkspacePath\x12\x14\n" +
 	"\x05model\x18\a \x01(\tR\x05model\x12/\n" +
 	"\x04byok\x18\b \x01(\v2\x1b.reviewer.v1.ByokCredentialR\x04byok\x12%\n" +
-	"\x0esandbox_report\x18\t \x01(\tR\rsandboxReport\"D\n" +
+	"\x0esandbox_report\x18\t \x01(\tR\rsandboxReport\x12\x17\n" +
+	"\atask_no\x18\n" +
+	" \x01(\tR\x06taskNo\x12\x1b\n" +
+	"\tdiff_text\x18\v \x01(\tR\bdiffText\"D\n" +
 	"\x0eByokCredential\x12\x17\n" +
 	"\aapi_key\x18\x01 \x01(\tR\x06apiKey\x12\x19\n" +
 	"\bbase_url\x18\x02 \x01(\tR\abaseUrl\"\xa9\x03\n" +

@@ -157,9 +157,11 @@ class TempRepoWorkspace:
         head_sha: str,
         config: WorkspaceConfig | None = None,
         task_id: str | None = None,
+        base_sha: str | None = None,
     ) -> None:
         self.repo_full_name = repo_full_name
         self.head_sha = head_sha
+        self.base_sha = (base_sha or "").strip() or None
         self.config = config or WorkspaceConfig()
         self.task_id = task_id
         self.path: Path | None = None
@@ -196,14 +198,26 @@ class TempRepoWorkspace:
             timeout=self.config.git_timeout,
             sensitive=(url,),
         )
+        # 默认 depth=2 以便在未提供 base_sha 时仍可通过 git show 提取当前提交补丁
         await run_git(
-            ["fetch", "--depth", "1", "--no-tags", "origin", self.head_sha],
+            ["fetch", "--depth", "2", "--no-tags", "origin", self.head_sha],
             cwd=self.path,
             timeout=self.config.git_timeout,
             sensitive=(url,),
         )
+        if self.base_sha and self.base_sha != self.head_sha:
+            try:
+                await run_git(
+                    ["fetch", "--depth", "1", "--no-tags", "origin", self.base_sha],
+                    cwd=self.path,
+                    timeout=self.config.git_timeout,
+                    sensitive=(url,),
+                )
+            except GitCommandError as exc:
+                logger.warning("拉取 base_sha(%s) 失败，后续可回退单提交补丁：%s", self.base_sha[:12], exc)
+        # 注意：拉取 base_sha 后 FETCH_HEAD 会指向 base_sha，必须显式检出 head_sha
         await run_git(
-            ["checkout", "--quiet", "--detach", "FETCH_HEAD"],
+            ["checkout", "--quiet", "--detach", self.head_sha],
             cwd=self.path,
             timeout=self.config.git_timeout,
         )

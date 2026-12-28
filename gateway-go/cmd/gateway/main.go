@@ -77,10 +77,11 @@ func main() {
 
 	consumerName := fmt.Sprintf("gateway-%d", os.Getpid())
 
-	var ghClient *github.Client
+	// GitHub REST 客户端始终初始化（公开仓库无 Token 也可拉取 PR Diff / Head SHA）；
+	// 仅在配置了 GITHUB_TOKEN 时启用 PR Review 回写器。
+	ghClient := github.NewClient(cfg.GitHubToken, cfg.GitHubAPIBase, nil)
 	var poster *review.Poster
 	if cfg.GitHubToken != "" {
-		ghClient = github.NewClient(cfg.GitHubToken, cfg.GitHubAPIBase, nil)
 		poster = review.NewPoster(ghClient)
 	}
 	router := api.NewRouter(cfg, svc, eventStream, byokStore, ghClient)

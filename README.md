@@ -26,6 +26,9 @@ GitHub PR 智能审查与自动化排障 Agent。
 
 ```bash
 docker compose -f deploy/docker-compose.dev.yml up -d
+
+# 执行数据库迁移（review_tasks / review_findings）
+cd gateway-go && go run ./cmd/migrate
 ```
 
 ## M0.3 双栈流式链路验证

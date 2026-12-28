@@ -64,6 +64,9 @@ type PullRequestPayload struct {
 		Base   PRRef  `json:"base"`
 	} `json:"pull_request"`
 	Repository Repository `json:"repository"`
+	Sender     struct {
+		Login string `json:"login"`
+	} `json:"sender"`
 }
 
 type PRRef struct {

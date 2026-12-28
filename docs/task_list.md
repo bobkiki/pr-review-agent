@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3.1 完成。下一步：M3.2。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3.1–M3.2 完成。下一步：M3.3。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -93,7 +93,7 @@ flowchart LR
 - [x] **3.1 SSE 实时思考流网关与断线重连（Go + Redis Stream）**
   - Go 消费 gRPC 流式推理事件时同步写入带过期时间的 `Redis Stream`（生成递增 Event ID）。
   - 实现 `GET /api/v1/tasks/:id/events` SSE 接口：客户端重连携带 `Last-Event-ID` 时先补发缺失历史事件，再无缝订阅实时通道。
-- [ ] **3.2 Redis + Lua 精细化 Token 限流与全局预算硬熔断**
+- [x] **3.2 Redis + Lua 精细化 Token 限流与全局预算硬熔断**
   - 编写原子 Lua 脚本实现按仓库/用户的 Token 令牌桶扣减。
   - 实现每日全局成本累加器：触及单日金额硬顶（如 ¥3）立即触发网关熔断开关，拒绝新任务并保护 API 账单。
 - [ ] **3.3 Docker 隔离沙箱执行器与单测排障闭环（Go + Python）**

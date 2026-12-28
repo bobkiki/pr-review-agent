@@ -19,6 +19,12 @@ type Config struct {
 	DailyBudgetCNY float64
 	WorkerCount    int
 	LogLevel       string
+
+	RateLimitCapacity  float64
+	RateLimitRefillSec float64
+	TaskTokenCost      float64
+	InputPricePerMil   float64
+	OutputPricePerMil  float64
 }
 
 func Load() Config {
@@ -33,6 +39,11 @@ func Load() Config {
 		DailyBudgetCNY:      getEnvFloat("DAILY_BUDGET_CNY", 3),
 		WorkerCount:         getEnvInt("WORKER_COUNT", 4),
 		LogLevel:            getEnv("LOG_LEVEL", "info"),
+		RateLimitCapacity:   getEnvFloat("RATE_LIMIT_CAPACITY", 200000),
+		RateLimitRefillSec:  getEnvFloat("RATE_LIMIT_REFILL_PER_SEC", 1000),
+		TaskTokenCost:       getEnvFloat("TASK_TOKEN_COST", 20000),
+		InputPricePerMil:    getEnvFloat("INPUT_PRICE_PER_MILLION", 2),
+		OutputPricePerMil:   getEnvFloat("OUTPUT_PRICE_PER_MILLION", 8),
 	}
 }
 

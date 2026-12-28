@@ -41,7 +41,7 @@ func setupSSETest(t *testing.T) (*gin.Engine, *gorm.DB, *events.Stream) {
 		t.Skipf("Redis 不可用: %v", err)
 	}
 	stream := events.NewStream(rdb, 5*time.Minute)
-	svc := service.NewTaskService(db, rdb, preempt.NewRegistry())
+	svc := service.NewTaskService(db, rdb, preempt.NewRegistry(), nil)
 	router := NewRouter(config.Config{GitHubWebhookSecret: "test"}, svc, stream)
 	return router, db, stream
 }

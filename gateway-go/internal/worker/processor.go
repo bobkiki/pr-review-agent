@@ -18,6 +18,7 @@ import (
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/model"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/ratelimit"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/review"
 )
 
@@ -39,6 +40,7 @@ type Processor struct {
 	gh       *github.Client
 	poster   *review.Poster
 	events   *events.Stream
+	limiter  *ratelimit.Limiter
 }
 
 func NewProcessor(
@@ -50,9 +52,11 @@ func NewProcessor(
 	gh *github.Client,
 	poster *review.Poster,
 	eventStream *events.Stream,
+	limiter *ratelimit.Limiter,
 ) *Processor {
 	return &Processor{
-		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster, events: eventStream,
+		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster,
+		events: eventStream, limiter: limiter,
 	}
 }
 
@@ -104,6 +108,28 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	p.registry.Register(key, task.ID, cancel)
 	defer p.registry.Unregister(key, task.ID)
 	p.publish(ctx, task.ID, "status", map[string]any{"status": string(model.TaskRunning)})
+
+	// 熔断保护：当日预算已触及硬顶时拒绝继续调用 LLM
+	if p.limiter != nil {
+		if st, err := p.limiter.CheckBudget(execCtx); err != nil {
+			slog.Warn("检查每日预算失败", "task_no", task.TaskNo, "error", err)
+		} else if !st.Allowed {
+			msg := fmt.Sprintf("当日预算已熔断（%.4f/%.2f 元）", st.SpentCNY, st.CapCNY)
+			upd := p.db.WithContext(ctx).
+				Model(&model.ReviewTask{}).
+				Where("id = ? AND status = ?", task.ID, model.TaskRunning).
+				Updates(map[string]any{
+					"status":        model.TaskFailed,
+					"error_message": msg,
+					"finished_at":   time.Now(),
+					"duration_ms":   time.Since(startedAt).Milliseconds(),
+				})
+			if upd.Error == nil {
+				p.publish(ctx, task.ID, "status", map[string]any{"status": string(model.TaskFailed), "error": msg})
+			}
+			return errors.New(msg)
+		}
+	}
 
 	// 若上游未提供 Diff 路径，尝试从 GitHub API 拉取并落临时文件
 	if p.gh != nil && task.DiffPath == "" {
@@ -177,9 +203,20 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		"lgtm":        out.lgtm,
 	}
 	if out.usage != nil {
+		cost := out.usage.GetCostCny()
+		if cost <= 0 && p.limiter != nil {
+			cost = p.limiter.EstimateCostCNY(out.usage.GetInputTokens(), out.usage.GetOutputTokens())
+		}
 		updates["input_tokens"] = out.usage.GetInputTokens()
 		updates["output_tokens"] = out.usage.GetOutputTokens()
-		updates["cost_cny"] = out.usage.GetCostCny()
+		updates["cost_cny"] = cost
+		if cost > 0 && p.limiter != nil {
+			if st, err := p.limiter.AddCost(ctx, cost); err != nil {
+				slog.Warn("累加当日预算失败", "task_no", task.TaskNo, "error", err)
+			} else if !st.Allowed {
+				slog.Warn("当日预算已达硬顶，已开启熔断", "spent_cny", st.SpentCNY, "cap_cny", st.CapCNY)
+			}
+		}
 	}
 
 	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {

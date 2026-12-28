@@ -1,11 +1,13 @@
 package api
 
 import (
+	"errors"
 	"net/http"
 
 	"github.com/gin-gonic/gin"
 
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/ratelimit"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/service"
 )
 
@@ -61,7 +63,7 @@ func (h *WebhookHandler) handlePullRequest(c *gin.Context, raw []byte, delivery 
 
 	task, duplicate, err := h.svc.HandlePullRequest(c.Request.Context(), delivery, p)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeLimitError(c, err)
 		return
 	}
 	if duplicate {
@@ -100,8 +102,20 @@ func (h *WebhookHandler) handleIssueComment(c *gin.Context, raw []byte) {
 
 	approved, err := h.svc.ApprovePending(c.Request.Context(), p.Repository.FullName, p.Issue.Number)
 	if err != nil {
-		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		writeLimitError(c, err)
 		return
 	}
 	c.JSON(http.StatusOK, gin.H{"status": "approved", "approved": approved})
+}
+
+func writeLimitError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, ratelimit.ErrRateLimited):
+		c.Header("Retry-After", "5")
+		c.JSON(http.StatusTooManyRequests, gin.H{"error": err.Error()})
+	case errors.Is(err, ratelimit.ErrBudgetExceeded):
+		c.JSON(http.StatusServiceUnavailable, gin.H{"error": err.Error()})
+	default:
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+	}
 }

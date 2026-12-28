@@ -16,6 +16,7 @@ import (
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/model"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/queue"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/ratelimit"
 )
 
 const deliveryKeyPrefix = "webhook:delivery:"
@@ -26,10 +27,37 @@ type TaskService struct {
 	db       *gorm.DB
 	rdb      *redis.Client
 	registry *preempt.Registry
+	limiter  *ratelimit.Limiter
 }
 
-func NewTaskService(db *gorm.DB, rdb *redis.Client, registry *preempt.Registry) *TaskService {
-	return &TaskService{db: db, rdb: rdb, registry: registry}
+func NewTaskService(db *gorm.DB, rdb *redis.Client, registry *preempt.Registry, limiter *ratelimit.Limiter) *TaskService {
+	return &TaskService{db: db, rdb: rdb, registry: registry, limiter: limiter}
+}
+
+// checkLimits 检查全局预算与按仓库/用户的令牌桶限流。
+func (s *TaskService) checkLimits(ctx context.Context, repoFullName, userLogin string) error {
+	if s.limiter == nil {
+		return nil
+	}
+	if st, err := s.limiter.CheckBudget(ctx); err != nil {
+		slog.Warn("检查每日预算失败", "error", err)
+	} else if !st.Allowed {
+		return fmt.Errorf("%w: 当日预算已达上限（%.4f/%.2f 元）", ratelimit.ErrBudgetExceeded, st.SpentCNY, st.CapCNY)
+	}
+	cost := s.limiter.TaskTokenCost()
+	if st, err := s.limiter.Allow(ctx, "repo", repoFullName, cost); err != nil {
+		slog.Warn("仓库限流检查失败", "error", err)
+	} else if !st.Allowed {
+		return fmt.Errorf("%w: 仓库 %s 触发限流，请 %.1fs 后重试", ratelimit.ErrRateLimited, repoFullName, st.RetryAfter.Seconds())
+	}
+	if userLogin != "" {
+		if st, err := s.limiter.Allow(ctx, "user", userLogin, cost); err != nil {
+			slog.Warn("用户限流检查失败", "error", err)
+		} else if !st.Allowed {
+			return fmt.Errorf("%w: 用户 %s 触发限流，请 %.1fs 后重试", ratelimit.ErrRateLimited, userLogin, st.RetryAfter.Seconds())
+		}
+	}
+	return nil
 }
 
 // HandlePullRequest 将目标 PR 事件落库为审查任务。
@@ -41,6 +69,11 @@ func (s *TaskService) HandlePullRequest(ctx context.Context, deliveryID string, 
 	}
 	if !ok {
 		return nil, true, nil
+	}
+
+	if err := s.checkLimits(ctx, p.Repository.FullName, p.Sender.Login); err != nil {
+		_ = s.rdb.Del(ctx, deliveryKeyPrefix+deliveryID).Err()
+		return nil, false, err
 	}
 
 	status := model.TaskPending
@@ -145,6 +178,9 @@ func (s *TaskService) GetTask(ctx context.Context, idOrNo string) (*model.Review
 
 // ApprovePending 将指定 PR 的待审批任务放行为 PENDING 并重新入队。
 func (s *TaskService) ApprovePending(ctx context.Context, repoFullName string, prNumber int) (int64, error) {
+	if err := s.checkLimits(ctx, repoFullName, ""); err != nil {
+		return 0, err
+	}
 	var tasks []model.ReviewTask
 	if err := s.db.WithContext(ctx).
 		Where("repo_full_name = ? AND pr_number = ? AND status = ?", repoFullName, prNumber, model.TaskPendingApproval).

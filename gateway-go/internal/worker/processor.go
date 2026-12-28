@@ -13,6 +13,7 @@ import (
 	"gorm.io/gorm"
 
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/events"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/model"
@@ -37,6 +38,7 @@ type Processor struct {
 	owner    string
 	gh       *github.Client
 	poster   *review.Poster
+	events   *events.Stream
 }
 
 func NewProcessor(
@@ -47,9 +49,19 @@ func NewProcessor(
 	owner string,
 	gh *github.Client,
 	poster *review.Poster,
+	eventStream *events.Stream,
 ) *Processor {
 	return &Processor{
-		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster,
+		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster, events: eventStream,
+	}
+}
+
+func (p *Processor) publish(ctx context.Context, taskID uint64, eventType string, payload any) {
+	if p.events == nil {
+		return
+	}
+	if _, err := p.events.Publish(ctx, taskID, eventType, payload); err != nil {
+		slog.Warn("写入任务事件失败", "task_id", taskID, "type", eventType, "error", err)
 	}
 }
 
@@ -91,6 +103,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 
 	p.registry.Register(key, task.ID, cancel)
 	defer p.registry.Unregister(key, task.ID)
+	p.publish(ctx, task.ID, "status", map[string]any{"status": string(model.TaskRunning)})
 
 	// 若上游未提供 Diff 路径，尝试从 GitHub API 拉取并落临时文件
 	if p.gh != nil && task.DiffPath == "" {
@@ -126,6 +139,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		if upd.Error != nil {
 			return fmt.Errorf("更新任务为 FAILED 失败: %w", upd.Error)
 		}
+		p.publish(ctx, task.ID, "status", map[string]any{"status": string(model.TaskFailed), "error": err.Error()})
 		return err
 	}
 
@@ -189,6 +203,9 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		slog.Info("写回时发现任务已被抢占，丢弃结果", "task_no", task.TaskNo)
 		return nil
 	}
+	if err == nil {
+		p.publish(ctx, task.ID, "status", map[string]any{"status": string(model.TaskCompleted)})
+	}
 	return err
 }
 
@@ -234,8 +251,20 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) (agent
 		switch payload := ev.GetPayload().(type) {
 		case *reviewerv1.ReviewEvent_Thinking:
 			slog.Info("thinking", "task_no", task.TaskNo, "stage", payload.Thinking.GetStage(), "content", payload.Thinking.GetContent())
+			p.publish(ctx, task.ID, "thinking", map[string]any{
+				"stage": payload.Thinking.GetStage(), "content": payload.Thinking.GetContent(),
+			})
 		case *reviewerv1.ReviewEvent_ToolCall:
 			slog.Info("tool_call", "task_no", task.TaskNo, "tool", payload.ToolCall.GetToolName())
+			p.publish(ctx, task.ID, "tool_call", map[string]any{
+				"call_id": payload.ToolCall.GetCallId(), "tool_name": payload.ToolCall.GetToolName(),
+				"arguments_json": payload.ToolCall.GetArgumentsJson(),
+			})
+		case *reviewerv1.ReviewEvent_ToolResult:
+			p.publish(ctx, task.ID, "tool_result", map[string]any{
+				"call_id": payload.ToolResult.GetCallId(), "tool_name": payload.ToolResult.GetToolName(),
+				"result_json": payload.ToolResult.GetResultJson(), "is_error": payload.ToolResult.GetIsError(),
+			})
 		case *reviewerv1.ReviewEvent_FinalReview:
 			final := payload.FinalReview
 			out.summary = final.GetSummary()
@@ -247,26 +276,46 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) (agent
 				}
 				out.validLines[path] = lines
 			}
+			publishedFindings := make([]map[string]any, 0, len(final.GetFindings()))
 			for _, f := range final.GetFindings() {
+				severity := severityString(f.GetSeverity())
 				out.findings = append(out.findings, model.ReviewFinding{
 					TaskID:     task.ID,
 					FilePath:   f.GetFilePath(),
 					Line:       int(f.GetLine()),
 					Side:       defaultString(f.GetSide(), "RIGHT"),
-					Severity:   severityString(f.GetSeverity()),
+					Severity:   severity,
 					Category:   f.GetCategory(),
 					Title:      f.GetTitle(),
 					Message:    f.GetMessage(),
 					Suggestion: f.GetSuggestion(),
 					Confidence: f.GetConfidence(),
 				})
+				publishedFindings = append(publishedFindings, map[string]any{
+					"file_path": f.GetFilePath(), "line": f.GetLine(), "side": defaultString(f.GetSide(), "RIGHT"),
+					"severity": severity, "category": f.GetCategory(), "title": f.GetTitle(),
+					"message": f.GetMessage(), "suggestion": f.GetSuggestion(), "confidence": f.GetConfidence(),
+				})
 			}
+			p.publish(ctx, task.ID, "final_review", map[string]any{
+				"summary": out.summary, "lgtm": out.lgtm, "findings": publishedFindings,
+			})
 		case *reviewerv1.ReviewEvent_TokenUsage:
 			out.usage = payload.TokenUsage
+			p.publish(ctx, task.ID, "token_usage", map[string]any{
+				"input_tokens": payload.TokenUsage.GetInputTokens(),
+				"output_tokens": payload.TokenUsage.GetOutputTokens(),
+				"cost_cny": payload.TokenUsage.GetCostCny(),
+				"model": payload.TokenUsage.GetModel(),
+			})
 		case *reviewerv1.ReviewEvent_Error:
 			if payload.Error.GetMessage() != "" {
 				slog.Warn("agent error", "task_no", task.TaskNo, "message", payload.Error.GetMessage())
 			}
+			p.publish(ctx, task.ID, "error", map[string]any{
+				"code": payload.Error.GetCode(), "message": payload.Error.GetMessage(),
+				"retryable": payload.Error.GetRetryable(),
+			})
 		}
 	}
 

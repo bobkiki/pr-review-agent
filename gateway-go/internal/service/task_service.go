@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"strconv"
 	"time"
 
 	"github.com/google/uuid"
@@ -125,6 +126,21 @@ func (s *TaskService) supersedeOldTasks(ctx context.Context, repoFullName string
 			slog.Info("已取消同 PR 活跃任务", "repo", repoFullName, "pr", prNumber, "task_id", taskID, "new_head", newHeadSHA)
 		}
 	}
+}
+
+// GetTask 按数字 ID 或 task_no 查询任务。
+func (s *TaskService) GetTask(ctx context.Context, idOrNo string) (*model.ReviewTask, error) {
+	var task model.ReviewTask
+	q := s.db.WithContext(ctx)
+	if id, err := strconv.ParseUint(idOrNo, 10, 64); err == nil {
+		q = q.Where("id = ?", id)
+	} else {
+		q = q.Where("task_no = ?", idOrNo)
+	}
+	if err := q.First(&task).Error; err != nil {
+		return nil, err
+	}
+	return &task, nil
 }
 
 // ApprovePending 将指定 PR 的待审批任务放行为 PENDING 并重新入队。

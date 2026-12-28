@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。下一步：M3.1。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3.1 完成。下一步：M3.2。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -90,7 +90,7 @@ flowchart LR
 ## Milestone 3：硬核后端进阶——SSE、限流熔断与沙箱排障（P1 提分项，预计 6~7 天）
 
 ### 任务列表
-- [ ] **3.1 SSE 实时思考流网关与断线重连（Go + Redis Stream）**
+- [x] **3.1 SSE 实时思考流网关与断线重连（Go + Redis Stream）**
   - Go 消费 gRPC 流式推理事件时同步写入带过期时间的 `Redis Stream`（生成递增 Event ID）。
   - 实现 `GET /api/v1/tasks/:id/events` SSE 接口：客户端重连携带 `Last-Event-ID` 时先补发缺失历史事件，再无缝订阅实时通道。
 - [ ] **3.2 Redis + Lua 精细化 Token 限流与全局预算硬熔断**

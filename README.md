@@ -50,6 +50,7 @@ cd gateway-go && GITHUB_WEBHOOK_SECRET=change-me WORKER_COUNT=4 go run ./cmd/gat
 网关接口：
 
 - `POST /api/v1/webhooks/github`：GitHub Webhook（HMAC-SHA256 验签 + Delivery 幂等）
+- `GET /api/v1/tasks/:id/events`：SSE 实时思考流（支持 `Last-Event-ID` 断线补发）
 - `GET /healthz`：健康检查
 
 ## M0.3 双栈流式链路验证

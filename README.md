@@ -190,23 +190,23 @@ export LLM_API_KEY=... LLM_BASE_URL=... LLM_MODEL=...
 
 对比实验：**Baseline（单次裸塞 Diff）** vs **Full Agent（脱敏 + 跨文件 MCP 工具 + Draft + Critic 反思）**，输出 Recall、Precision、平均耗时、平均 Token 与单次成本，自动生成 Markdown/JSON 报告到 `eval/results/`。
 
-### 真实 LLM 评测结果（10 条子集）
+### 真实 LLM 评测结果（10 条子集，最新）
 
-使用 pi 当前 DeepSeek 兼容接口（`workbuddy-ai/deepseek-v4.1-flash-sg`，`reasoning_effort=low`，失败不重试、单样本硬超时 120s）在 click 仓库前 10 条真实 Bug 修复样本上运行 `--limit 10`：
+使用 pi 当前 DeepSeek 兼容接口（`workbuddy-ai/deepseek-v4.1-flash-sg`，`reasoning_effort=low`，失败不重试、单样本硬超时 120s）在 click 仓库前 10 条真实 Bug 修复样本上运行 `--limit 10`（安全补丁与图编排重构后复测）：
 
 | 指标 | Baseline（单次裸塞 Diff） | Full Agent（跨文件工具 + Critic） |
 | --- | --- | --- |
 | 样本数 | 10 | 10 |
-| 检出率 Recall（命中样本 / 总样本） | **90.0%**（9/10） | **60.0%**（6/10） |
-| 有效率 Precision（命中预测 / 总预测） | **100.0%**（16/16） | **100.0%**（8/8） |
-| 命中样本数 | 9 | 6 |
-| 平均耗时（秒） | 27.09 | 45.14 |
-| 平均输入 Tokens | 670 | 6,610 |
-| 平均输出 Tokens | 5,226 | 5,895 |
-| 单次平均成本（¥，估算） | ¥0.0431 | ¥0.0604 |
-| 错误数 | 0 | 1（上游请求超时） |
+| 检出率 Recall（命中样本 / 总样本） | **100.0%**（10/10） | **40.0%**（4/10） |
+| 有效率 Precision（命中预测 / 总预测） | **100.0%**（17/17） | **100.0%**（4/4） |
+| 命中样本数 | 10 | 4 |
+| 平均耗时（秒） | 19.11 | 34.90 |
+| 平均输入 Tokens | 670 | 7,063 |
+| 平均输出 Tokens | 5,446 | 8,219 |
+| 单次平均成本（¥，估算） | ¥0.0449 | ¥0.0799 |
+| 错误数 | 0 | 0 |
 
-**结果分析**：Full Agent 保持了 100% Precision，但当前 Recall 低于 Baseline；2 条样本 Full Agent 输出 0 条预测（Critic/过滤环节偏保守），另 1 条因上游 LLM 超时按 fail-fast 记错误。该结果暴露了 Critic 过滤阈值与召回平衡问题，也说明跨文件探索的额外 Token 成本需要用准确率收益来证明；下一步将调整过滤策略、补充 Critic 保留规则后重跑，并扩至 49 条全量样本。10 条子集结果仅作阶段性真实数据，不代表全量结论。
+**结果分析**：Full Agent 保持了 100% Precision，但 Recall 仅 40%，10 条样本中有 6 条最终输出 0 条预测（不是错误，而是 Draft/Critic 过滤后为空）；跨文件探索带来约 10 倍输入 Token 与约 78% 成本增加，但当前未转化为召回收益。该结果进一步暴露 Critic 过滤策略偏保守，需要调整过滤阈值/保留规则并记录 `draft_findings` 与 Critic decisions 后再复测；当前仅为 10 条子集阶段性真实数据，不代表全量 49 条结论。评测结果文件：`agent-py/eval/results/eval-20261229-012122-subset10-real-v2.{md,json}`（已 gitignore）。
 
 > 说明：完整 49 条全量评测需更稳定的 LLM 端点与更长运行时间；评测流水线与数据集已就绪，Fake LLM 下的端到端流水线由单测覆盖。
 

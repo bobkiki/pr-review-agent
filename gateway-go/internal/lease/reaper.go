@@ -2,7 +2,7 @@ package lease
 
 import (
 	"context"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -36,7 +36,7 @@ func ReapStaleTasks(ctx context.Context, db *gorm.DB, rdb *redis.Client) (int, e
 				"finished_at":   time.Now(),
 			})
 		if res.Error != nil {
-			log.Printf("[reaper] 标记任务 %d 失败出错: %v", t.ID, res.Error)
+			slog.Warn("标记僵尸任务失败", "task_id", t.ID, "error", res.Error)
 			continue
 		}
 		reaped += int(res.RowsAffected)
@@ -58,9 +58,9 @@ func StartReaper(ctx context.Context, db *gorm.DB, rdb *redis.Client, interval t
 				return
 			case <-ticker.C:
 				if n, err := ReapStaleTasks(ctx, db, rdb); err != nil {
-					log.Printf("[reaper] 扫描僵尸任务失败: %v", err)
+					slog.Warn("扫描僵尸任务失败", "error", err)
 				} else if n > 0 {
-					log.Printf("[reaper] 已回收 %d 个僵尸任务", n)
+					slog.Info("已回收僵尸任务", "count", n)
 				}
 			}
 		}

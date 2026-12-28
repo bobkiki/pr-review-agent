@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1.1–M1.4 完成；M1.5（结构化日志与全局脱敏中间件）待做。最近提交：`899d787`。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。下一步：M2.1。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -52,7 +52,7 @@ flowchart LR
 - [x] **1.4 同 PR 并发抢占取消与心跳租约**
   - 维护 `repo_full_name + pr_number` 的活跃任务句柄与 Redis 状态标记：当同一 PR 推送新 Commit 时，立即触发旧任务的 `CancelFunc` 中断下游 gRPC 流，将旧任务标记为 `SUPERSEDED`。
   - 实现任务执行期 Redis 心跳续约（Lease），防止进程异常崩溃留下永久 `RUNNING` 僵尸任务。
-- [ ] **1.5 结构化日志与全局密钥脱敏中间件**
+- [x] **1.5 结构化日志与全局密钥脱敏中间件**
   - 基于 Go 标准库 `log/slog` 封装统一日志组件，自动拦截并掩码 `sk-*`、`ghp_*`、`Authorization` 等敏感字符串。
 
 * **🎯 阶段验收标准（DoD）**：用脚本连续快速发送 2 次同一 PR 不同 Commit 的模拟 Webhook 请求，第 1 个任务被精准中断并标为 `SUPERSEDED`，只有第 2 个任务完整跑完。

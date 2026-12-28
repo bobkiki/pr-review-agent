@@ -17,6 +17,7 @@ type Config struct {
 
 	DailyBudgetCNY float64
 	WorkerCount    int
+	LogLevel       string
 }
 
 func Load() Config {
@@ -29,6 +30,7 @@ func Load() Config {
 		GitHubToken:         getEnv("GITHUB_TOKEN", ""),
 		DailyBudgetCNY:      getEnvFloat("DAILY_BUDGET_CNY", 3),
 		WorkerCount:         getEnvInt("WORKER_COUNT", 4),
+		LogLevel:            getEnv("LOG_LEVEL", "info"),
 	}
 }
 

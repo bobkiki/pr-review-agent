@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/redis/go-redis/v9"
@@ -38,7 +38,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	}
 	// 只处理仍处于 PENDING 的任务（已取消/已完成的直接跳过）
 	if task.Status != model.TaskPending {
-		log.Printf("[worker] 跳过任务 %d，当前状态=%s", task.ID, task.Status)
+		slog.Info("跳过任务，状态已变更", "task_id", task.ID, "status", task.Status)
 		return nil
 	}
 
@@ -62,7 +62,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	}
 	if res.RowsAffected == 0 {
 		// 抢在启动前被抢占或状态已变更
-		log.Printf("[worker] 任务 %d 启动前状态已变更，跳过", task.ID)
+		slog.Info("任务启动前状态已变更，跳过", "task_id", task.ID)
 		return nil
 	}
 
@@ -76,7 +76,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	if err != nil {
 		// 若任务已被新 Commit 抢占，不覆盖 SUPERSEDED 状态
 		if p.isSuperseded(ctx, task.ID) {
-			log.Printf("[task %s] 已被抢占取消，停止执行", task.TaskNo)
+			slog.Info("任务已被抢占取消，停止执行", "task_no", task.TaskNo)
 			return nil
 		}
 		upd := p.db.WithContext(ctx).
@@ -96,7 +96,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 
 	// 写回前再次确认仍处于 RUNNING，避免已抢占任务写入过期结果
 	if p.isSuperseded(ctx, task.ID) {
-		log.Printf("[task %s] 已被抢占取消，丢弃审查结果", task.TaskNo)
+		slog.Info("任务已被抢占取消，丢弃审查结果", "task_no", task.TaskNo)
 		return nil
 	}
 
@@ -129,7 +129,7 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		return nil
 	})
 	if errors.Is(err, errSuperseded) {
-		log.Printf("[task %s] 写回时发现已被抢占，丢弃结果", task.TaskNo)
+		slog.Info("写回时发现任务已被抢占，丢弃结果", "task_no", task.TaskNo)
 		return nil
 	}
 	return err
@@ -177,9 +177,9 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 
 		switch payload := ev.GetPayload().(type) {
 		case *reviewerv1.ReviewEvent_Thinking:
-			log.Printf("[task %s] thinking[%s]: %s", task.TaskNo, payload.Thinking.GetStage(), payload.Thinking.GetContent())
+			slog.Info("thinking", "task_no", task.TaskNo, "stage", payload.Thinking.GetStage(), "content", payload.Thinking.GetContent())
 		case *reviewerv1.ReviewEvent_ToolCall:
-			log.Printf("[task %s] tool_call: %s", task.TaskNo, payload.ToolCall.GetToolName())
+			slog.Info("tool_call", "task_no", task.TaskNo, "tool", payload.ToolCall.GetToolName())
 		case *reviewerv1.ReviewEvent_FinalReview:
 			for _, f := range payload.FinalReview.GetFindings() {
 				findings = append(findings, model.ReviewFinding{
@@ -199,7 +199,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 			usage = payload.TokenUsage
 		case *reviewerv1.ReviewEvent_Error:
 			if payload.Error.GetMessage() != "" {
-				log.Printf("[task %s] agent error: %s", task.TaskNo, payload.Error.GetMessage())
+				slog.Warn("agent error", "task_no", task.TaskNo, "message", payload.Error.GetMessage())
 			}
 		}
 	}

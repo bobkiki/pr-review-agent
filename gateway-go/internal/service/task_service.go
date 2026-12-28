@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"time"
 
 	"github.com/google/uuid"
@@ -91,7 +91,7 @@ func (s *TaskService) supersedeOldTasks(ctx context.Context, repoFullName string
 			[]model.TaskStatus{model.TaskPending, model.TaskRunning, model.TaskPendingApproval}).
 		Find(&olds).Error
 	if err != nil {
-		log.Printf("[preempt] 查询旧任务失败: %v", err)
+		slog.Warn("查询旧任务失败", "error", err)
 		return
 	}
 	if len(olds) == 0 {
@@ -110,11 +110,11 @@ func (s *TaskService) supersedeOldTasks(ctx context.Context, repoFullName string
 				"error_message": "superseded by " + newHeadSHA,
 			})
 		if res.Error != nil {
-			log.Printf("[preempt] 标记旧任务 %d 为 SUPERSEDED 失败: %v", old.ID, res.Error)
+			slog.Warn("标记旧任务为 SUPERSEDED 失败", "task_id", old.ID, "error", res.Error)
 			continue
 		}
 		if res.RowsAffected > 0 {
-			log.Printf("[preempt] 旧任务 %d 已标记为 SUPERSEDED", old.ID)
+			slog.Info("旧任务已标记为 SUPERSEDED", "task_id", old.ID)
 		}
 	}
 
@@ -122,7 +122,7 @@ func (s *TaskService) supersedeOldTasks(ctx context.Context, repoFullName string
 	key := preempt.Key(repoFullName, prNumber)
 	if s.registry != nil {
 		if taskID, ok := s.registry.Cancel(key); ok {
-			log.Printf("[preempt] 已取消 PR %s#%d 活跃任务 %d（新 Commit=%s）", repoFullName, prNumber, taskID, newHeadSHA)
+			slog.Info("已取消同 PR 活跃任务", "repo", repoFullName, "pr", prNumber, "task_id", taskID, "new_head", newHeadSHA)
 		}
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strconv"
 	"time"
 
@@ -122,7 +123,7 @@ func (c *Consumer) readLoop(ctx context.Context, jobs chan<- redis.XMessage) {
 				continue
 			}
 			// Redis 短暂异常时退避重试，避免空转
-			fmt.Printf("[consumer %s] 读取 Stream 失败: %v\n", c.consumer, err)
+			slog.Warn("读取 Stream 失败", "consumer", c.consumer, "error", err)
 			select {
 			case <-ctx.Done():
 				return
@@ -158,7 +159,7 @@ func (c *Consumer) processMessage(msg redis.XMessage) {
 
 	if err := c.handler(jobCtx, taskID); err != nil {
 		// Handler 内部负责把任务标记为 FAILED，这里记录后 ACK，避免毒消息反复消费
-		fmt.Printf("[consumer %s] 任务 %d 处理失败: %v\n", c.consumer, taskID, err)
+		slog.Warn("任务处理失败", "consumer", c.consumer, "task_id", taskID, "error", err)
 	}
 	_ = c.rdb.XAck(context.Background(), StreamKey, GroupName, msg.ID).Err()
 }

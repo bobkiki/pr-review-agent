@@ -29,7 +29,8 @@
 - 实现 **外发前本地 DLP**：正则规则（私钥、云 AK/SK、API Key、JWT、连接串等）+ Shannon 熵检测，命中后原地替换为 `[REDACTED_SECRET]` 并直接生成 CRITICAL 安全告警，确保真实密钥不离开服务器。
 - 基于 **MCP 标准协议** 实现 4 个只读代码工具（按行读文件、符号引用检索、符号定义、Git 历史），配合工具缓存、最大轮数硬限制、结果截断，让 Agent 按需获取跨文件上下文；已实现行号合法性校验与 Suggested Change 行级回写，422 时自动降级摘要。
 - 设计 **Draft + Critic 双阶段反思降噪**：结合 LLM Critic 与确定性规则（置信度阈值、丢弃风格/命名类、去重、安全告警必留），过滤吹毛求疵与无证据猜测。
-- 构建 **49 条真实历史 Bug 修复离线评测集**（click / requests / werkzeug / itsdangerous / markupsafe）：反向修复 Diff 模拟引入 Bug 的 PR，Ground Truth 为真实修复文件/行号与 Commit 根因；实现 Baseline（单次裸塞 Diff）vs Full Agent 自动化 Eval 流水线，输出 Recall、Precision、耗时与单次成本。【Eval 数据待填：配置真实 LLM 后运行 `eval/run_eval.py`】
+- 构建 **49 条真实历史 Bug 修复离线评测集**（click / requests / werkzeug / itsdangerous / markupsafe）：反向修复 Diff 模拟引入 Bug 的 PR，Ground Truth 为真实修复文件/行号与 Commit 根因；实现 Baseline（单次裸塞 Diff）vs Full Agent 自动化 Eval 流水线，输出 Recall、Precision、耗时与单次成本。
+- 在 10 条真实样本子集上完成真实 LLM 对比评测：Baseline Recall 90.0% / Precision 100.0%，Full Agent Recall 60.0% / Precision 100.0%（1 条上游超时）；通过明细定位到 Full Agent 2 条样本被 Critic/过滤环节清空的问题，正据此调优过滤策略后扩至 49 条全量评测。
 - 接入 **Langfuse 可观测 Trace**：根 Trace → 图节点 Span → LLM Generation / MCP Tool Span，记录 Token、耗时、错误与 `findings_count` score；未配置 Key 自动降级 No-op，上报前统一脱敏。
 - 成本与可靠性：LLM 客户端支持结构化输出校验、JSON 修复、指数退避重试与备用模型 Fallback；网关侧 Redis + Lua 令牌桶限流与每日预算硬熔断，防止 Agent 循环或异常流量导致账单失控。
 - 工程闭环：Go 网关 + Docker 隔离沙箱（断网/限资源/只读挂载）执行单测并把失败堆栈回喂 Agent；SSE 实时思考流 + `Last-Event-ID` 断线补发；Web 观测台支持游客只读与 BYOK 内存透传。
@@ -43,7 +44,7 @@
 
 ## 使用建议
 
-- 简历中只保留与目标岗位最相关的 4~5 条，删除 `【Eval 数据待填】` 或在运行真实 Eval 后填入真实数字（如“检出率相对 Baseline 提升 XX%”）。
+- 简历中只保留与目标岗位最相关的 4~5 条；Eval 数据需明确写明是 10 条子集阶段性结果，待 Full Agent 调优后替换为 49 条全量真实对比数据。
 - 面试前准备 2 个能展开 5 分钟的深挖点：
   1. **后端岗**：百级 SSE 并发下 PostgreSQL 连接风暴的发现、定位与修复（连接池 + 终态快速返回 + 事件驱动状态收敛）。
   2. **AI 应用岗**：为什么只用 LLM Critic 不够、如何用确定性规则兜底降噪；以及离线 Eval 如何用真实历史修复 Commit 构造 Ground Truth、有哪些偏差与改进方向。

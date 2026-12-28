@@ -190,7 +190,25 @@ export LLM_API_KEY=... LLM_BASE_URL=... LLM_MODEL=...
 
 对比实验：**Baseline（单次裸塞 Diff）** vs **Full Agent（脱敏 + 跨文件 MCP 工具 + Draft + Critic 反思）**，输出 Recall、Precision、平均耗时、平均 Token 与单次成本，自动生成 Markdown/JSON 报告到 `eval/results/`。
 
-> 说明：评测流水线与数据集已就绪，真实 LLM 对比数据需配置 `LLM_API_KEY` 后运行生成；当前仓库未内置未经验证的准确率数字。Fake LLM 下的端到端流水线已由单测覆盖。
+### 真实 LLM 评测结果（10 条子集）
+
+使用 pi 当前 DeepSeek 兼容接口（`workbuddy-ai/deepseek-v4.1-flash-sg`，`reasoning_effort=low`，失败不重试、单样本硬超时 120s）在 click 仓库前 10 条真实 Bug 修复样本上运行 `--limit 10`：
+
+| 指标 | Baseline（单次裸塞 Diff） | Full Agent（跨文件工具 + Critic） |
+| --- | --- | --- |
+| 样本数 | 10 | 10 |
+| 检出率 Recall（命中样本 / 总样本） | **90.0%**（9/10） | **60.0%**（6/10） |
+| 有效率 Precision（命中预测 / 总预测） | **100.0%**（16/16） | **100.0%**（8/8） |
+| 命中样本数 | 9 | 6 |
+| 平均耗时（秒） | 27.09 | 45.14 |
+| 平均输入 Tokens | 670 | 6,610 |
+| 平均输出 Tokens | 5,226 | 5,895 |
+| 单次平均成本（¥，估算） | ¥0.0431 | ¥0.0604 |
+| 错误数 | 0 | 1（上游请求超时） |
+
+**结果分析**：Full Agent 保持了 100% Precision，但当前 Recall 低于 Baseline；2 条样本 Full Agent 输出 0 条预测（Critic/过滤环节偏保守），另 1 条因上游 LLM 超时按 fail-fast 记错误。该结果暴露了 Critic 过滤阈值与召回平衡问题，也说明跨文件探索的额外 Token 成本需要用准确率收益来证明；下一步将调整过滤策略、补充 Critic 保留规则后重跑，并扩至 49 条全量样本。10 条子集结果仅作阶段性真实数据，不代表全量结论。
+
+> 说明：完整 49 条全量评测需更稳定的 LLM 端点与更长运行时间；评测流水线与数据集已就绪，Fake LLM 下的端到端流水线由单测覆盖。
 
 ## 压测结果（实测）
 

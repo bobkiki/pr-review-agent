@@ -24,7 +24,7 @@ _sym_db = _symbol_database.Default()
 
 
 
-DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1areviewer/v1/reviewer.proto\x12\x0breviewer.v1\"\xc8\x01\n\x12StartReviewRequest\x12\x16\n\x0erepo_full_name\x18\x01 \x01(\t\x12\x11\n\tpr_number\x18\x02 \x01(\x05\x12\x10\n\x08head_sha\x18\x03 \x01(\t\x12\x10\n\x08\x62\x61se_sha\x18\x04 \x01(\t\x12\x11\n\tdiff_path\x18\x05 \x01(\t\x12\x16\n\x0eworkspace_path\x18\x06 \x01(\t\x12\r\n\x05model\x18\x07 \x01(\t\x12)\n\x04\x62yok\x18\x08 \x01(\x0b\x32\x1b.reviewer.v1.ByokCredential\"3\n\x0e\x42yokCredential\x12\x0f\n\x07\x61pi_key\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61se_url\x18\x02 \x01(\t\"\xd6\x02\n\x0bReviewEvent\x12\x10\n\x08\x65vent_id\x18\x01 \x01(\t\x12\x12\n\nts_unix_ms\x18\x02 \x01(\x03\x12-\n\x08thinking\x18\n \x01(\x0b\x32\x19.reviewer.v1.ThinkingStepH\x00\x12*\n\ttool_call\x18\x0b \x01(\x0b\x32\x15.reviewer.v1.ToolCallH\x00\x12.\n\x0btool_result\x18\x0c \x01(\x0b\x32\x17.reviewer.v1.ToolResultH\x00\x12\x30\n\x0c\x66inal_review\x18\r \x01(\x0b\x32\x18.reviewer.v1.FinalReviewH\x00\x12.\n\x0btoken_usage\x18\x0e \x01(\x0b\x32\x17.reviewer.v1.TokenUsageH\x00\x12)\n\x05\x65rror\x18\x0f \x01(\x0b\x32\x18.reviewer.v1.ReviewErrorH\x00\x42\t\n\x07payload\".\n\x0cThinkingStep\x12\r\n\x05stage\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x02 \x01(\t\"F\n\x08ToolCall\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x11\n\ttool_name\x18\x02 \x01(\t\x12\x16\n\x0e\x61rguments_json\x18\x03 \x01(\t\"W\n\nToolResult\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x11\n\ttool_name\x18\x02 \x01(\t\x12\x13\n\x0bresult_json\x18\x03 \x01(\t\x12\x10\n\x08is_error\x18\x04 \x01(\x08\"Z\n\x0b\x46inalReview\x12\x0f\n\x07summary\x18\x01 \x01(\t\x12,\n\x08\x66indings\x18\x02 \x03(\x0b\x32\x1a.reviewer.v1.ReviewFinding\x12\x0c\n\x04lgtm\x18\x03 \x01(\x08\"\xc1\x01\n\rReviewFinding\x12\x11\n\tfile_path\x18\x01 \x01(\t\x12\x0c\n\x04line\x18\x02 \x01(\x05\x12\x0c\n\x04side\x18\x03 \x01(\t\x12\'\n\x08severity\x18\x04 \x01(\x0e\x32\x15.reviewer.v1.Severity\x12\x10\n\x08\x63\x61tegory\x18\x05 \x01(\t\x12\r\n\x05title\x18\x06 \x01(\t\x12\x0f\n\x07message\x18\x07 \x01(\t\x12\x12\n\nsuggestion\x18\x08 \x01(\t\x12\x12\n\nconfidence\x18\t \x01(\x01\"Z\n\nTokenUsage\x12\x14\n\x0cinput_tokens\x18\x01 \x01(\x03\x12\x15\n\routput_tokens\x18\x02 \x01(\x03\x12\x10\n\x08\x63ost_cny\x18\x03 \x01(\x01\x12\r\n\x05model\x18\x04 \x01(\t\"?\n\x0bReviewError\x12\x0c\n\x04\x63ode\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x11\n\tretryable\x18\x03 \x01(\x08*\x88\x01\n\x08Severity\x12\x18\n\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x11\n\rSEVERITY_INFO\x10\x01\x12\x10\n\x0cSEVERITY_LOW\x10\x02\x12\x13\n\x0fSEVERITY_MEDIUM\x10\x03\x12\x11\n\rSEVERITY_HIGH\x10\x04\x12\x15\n\x11SEVERITY_CRITICAL\x10\x05\x32V\n\x08Reviewer\x12J\n\x0bStartReview\x12\x1f.reviewer.v1.StartReviewRequest\x1a\x18.reviewer.v1.ReviewEvent0\x01\x42JZHgithub.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1;reviewerv1b\x06proto3')
+DESCRIPTOR = _descriptor_pool.Default().AddSerializedFile(b'\n\x1areviewer/v1/reviewer.proto\x12\x0breviewer.v1\"\xc8\x01\n\x12StartReviewRequest\x12\x16\n\x0erepo_full_name\x18\x01 \x01(\t\x12\x11\n\tpr_number\x18\x02 \x01(\x05\x12\x10\n\x08head_sha\x18\x03 \x01(\t\x12\x10\n\x08\x62\x61se_sha\x18\x04 \x01(\t\x12\x11\n\tdiff_path\x18\x05 \x01(\t\x12\x16\n\x0eworkspace_path\x18\x06 \x01(\t\x12\r\n\x05model\x18\x07 \x01(\t\x12)\n\x04\x62yok\x18\x08 \x01(\x0b\x32\x1b.reviewer.v1.ByokCredential\"3\n\x0e\x42yokCredential\x12\x0f\n\x07\x61pi_key\x18\x01 \x01(\t\x12\x10\n\x08\x62\x61se_url\x18\x02 \x01(\t\"\xd6\x02\n\x0bReviewEvent\x12\x10\n\x08\x65vent_id\x18\x01 \x01(\t\x12\x12\n\nts_unix_ms\x18\x02 \x01(\x03\x12-\n\x08thinking\x18\n \x01(\x0b\x32\x19.reviewer.v1.ThinkingStepH\x00\x12*\n\ttool_call\x18\x0b \x01(\x0b\x32\x15.reviewer.v1.ToolCallH\x00\x12.\n\x0btool_result\x18\x0c \x01(\x0b\x32\x17.reviewer.v1.ToolResultH\x00\x12\x30\n\x0c\x66inal_review\x18\r \x01(\x0b\x32\x18.reviewer.v1.FinalReviewH\x00\x12.\n\x0btoken_usage\x18\x0e \x01(\x0b\x32\x17.reviewer.v1.TokenUsageH\x00\x12)\n\x05\x65rror\x18\x0f \x01(\x0b\x32\x18.reviewer.v1.ReviewErrorH\x00\x42\t\n\x07payload\".\n\x0cThinkingStep\x12\r\n\x05stage\x18\x01 \x01(\t\x12\x0f\n\x07\x63ontent\x18\x02 \x01(\t\"F\n\x08ToolCall\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x11\n\ttool_name\x18\x02 \x01(\t\x12\x16\n\x0e\x61rguments_json\x18\x03 \x01(\t\"W\n\nToolResult\x12\x0f\n\x07\x63\x61ll_id\x18\x01 \x01(\t\x12\x11\n\ttool_name\x18\x02 \x01(\t\x12\x13\n\x0bresult_json\x18\x03 \x01(\t\x12\x10\n\x08is_error\x18\x04 \x01(\x08\"\xf7\x01\n\x0b\x46inalReview\x12\x0f\n\x07summary\x18\x01 \x01(\t\x12,\n\x08\x66indings\x18\x02 \x03(\x0b\x32\x1a.reviewer.v1.ReviewFinding\x12\x0c\n\x04lgtm\x18\x03 \x01(\x08\x12H\n\x11valid_right_lines\x18\x04 \x03(\x0b\x32-.reviewer.v1.FinalReview.ValidRightLinesEntry\x1aQ\n\x14ValidRightLinesEntry\x12\x0b\n\x03key\x18\x01 \x01(\t\x12(\n\x05value\x18\x02 \x01(\x0b\x32\x19.reviewer.v1.ValidLineSet:\x02\x38\x01\"\x1d\n\x0cValidLineSet\x12\r\n\x05lines\x18\x01 \x03(\x05\"\xc1\x01\n\rReviewFinding\x12\x11\n\tfile_path\x18\x01 \x01(\t\x12\x0c\n\x04line\x18\x02 \x01(\x05\x12\x0c\n\x04side\x18\x03 \x01(\t\x12\'\n\x08severity\x18\x04 \x01(\x0e\x32\x15.reviewer.v1.Severity\x12\x10\n\x08\x63\x61tegory\x18\x05 \x01(\t\x12\r\n\x05title\x18\x06 \x01(\t\x12\x0f\n\x07message\x18\x07 \x01(\t\x12\x12\n\nsuggestion\x18\x08 \x01(\t\x12\x12\n\nconfidence\x18\t \x01(\x01\"Z\n\nTokenUsage\x12\x14\n\x0cinput_tokens\x18\x01 \x01(\x03\x12\x15\n\routput_tokens\x18\x02 \x01(\x03\x12\x10\n\x08\x63ost_cny\x18\x03 \x01(\x01\x12\r\n\x05model\x18\x04 \x01(\t\"?\n\x0bReviewError\x12\x0c\n\x04\x63ode\x18\x01 \x01(\t\x12\x0f\n\x07message\x18\x02 \x01(\t\x12\x11\n\tretryable\x18\x03 \x01(\x08*\x88\x01\n\x08Severity\x12\x18\n\x14SEVERITY_UNSPECIFIED\x10\x00\x12\x11\n\rSEVERITY_INFO\x10\x01\x12\x10\n\x0cSEVERITY_LOW\x10\x02\x12\x13\n\x0fSEVERITY_MEDIUM\x10\x03\x12\x11\n\rSEVERITY_HIGH\x10\x04\x12\x15\n\x11SEVERITY_CRITICAL\x10\x05\x32V\n\x08Reviewer\x12J\n\x0bStartReview\x12\x1f.reviewer.v1.StartReviewRequest\x1a\x18.reviewer.v1.ReviewEvent0\x01\x42JZHgithub.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1;reviewerv1b\x06proto3')
 
 _globals = globals()
 _builder.BuildMessageAndEnumDescriptors(DESCRIPTOR, _globals)
@@ -32,8 +32,10 @@ _builder.BuildTopDescriptorsAndMessages(DESCRIPTOR, 'reviewer.v1.reviewer_pb2', 
 if not _descriptor._USE_C_DESCRIPTORS:
   _globals['DESCRIPTOR']._loaded_options = None
   _globals['DESCRIPTOR']._serialized_options = b'ZHgithub.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1;reviewerv1'
-  _globals['_SEVERITY']._serialized_start=1299
-  _globals['_SEVERITY']._serialized_end=1435
+  _globals['_FINALREVIEW_VALIDRIGHTLINESENTRY']._loaded_options = None
+  _globals['_FINALREVIEW_VALIDRIGHTLINESENTRY']._serialized_options = b'8\001'
+  _globals['_SEVERITY']._serialized_start=1488
+  _globals['_SEVERITY']._serialized_end=1624
   _globals['_STARTREVIEWREQUEST']._serialized_start=44
   _globals['_STARTREVIEWREQUEST']._serialized_end=244
   _globals['_BYOKCREDENTIAL']._serialized_start=246
@@ -46,14 +48,18 @@ if not _descriptor._USE_C_DESCRIPTORS:
   _globals['_TOOLCALL']._serialized_end=762
   _globals['_TOOLRESULT']._serialized_start=764
   _globals['_TOOLRESULT']._serialized_end=851
-  _globals['_FINALREVIEW']._serialized_start=853
-  _globals['_FINALREVIEW']._serialized_end=943
-  _globals['_REVIEWFINDING']._serialized_start=946
-  _globals['_REVIEWFINDING']._serialized_end=1139
-  _globals['_TOKENUSAGE']._serialized_start=1141
-  _globals['_TOKENUSAGE']._serialized_end=1231
-  _globals['_REVIEWERROR']._serialized_start=1233
-  _globals['_REVIEWERROR']._serialized_end=1296
-  _globals['_REVIEWER']._serialized_start=1437
-  _globals['_REVIEWER']._serialized_end=1523
+  _globals['_FINALREVIEW']._serialized_start=854
+  _globals['_FINALREVIEW']._serialized_end=1101
+  _globals['_FINALREVIEW_VALIDRIGHTLINESENTRY']._serialized_start=1020
+  _globals['_FINALREVIEW_VALIDRIGHTLINESENTRY']._serialized_end=1101
+  _globals['_VALIDLINESET']._serialized_start=1103
+  _globals['_VALIDLINESET']._serialized_end=1132
+  _globals['_REVIEWFINDING']._serialized_start=1135
+  _globals['_REVIEWFINDING']._serialized_end=1328
+  _globals['_TOKENUSAGE']._serialized_start=1330
+  _globals['_TOKENUSAGE']._serialized_end=1420
+  _globals['_REVIEWERROR']._serialized_start=1422
+  _globals['_REVIEWERROR']._serialized_end=1485
+  _globals['_REVIEWER']._serialized_start=1626
+  _globals['_REVIEWER']._serialized_end=1712
 # @@protoc_insertion_point(module_scope)

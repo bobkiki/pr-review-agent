@@ -18,10 +18,12 @@ import (
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/api"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/config"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/logging"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/queue"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/review"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/service"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/store"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/worker"
@@ -61,7 +63,14 @@ func main() {
 	router := api.NewRouter(cfg, svc)
 
 	consumerName := fmt.Sprintf("gateway-%d", os.Getpid())
-	processor := worker.NewProcessor(db, agentClient, rdb, registry, consumerName)
+
+	var ghClient *github.Client
+	var poster *review.Poster
+	if cfg.GitHubToken != "" {
+		ghClient = github.NewClient(cfg.GitHubToken, cfg.GitHubAPIBase, nil)
+		poster = review.NewPoster(ghClient)
+	}
+	processor := worker.NewProcessor(db, agentClient, rdb, registry, consumerName, ghClient, poster)
 	consumer := queue.NewConsumer(rdb, consumerName, cfg.WorkerCount, processor.Process)
 
 	srv := &http.Server{

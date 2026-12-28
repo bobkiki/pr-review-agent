@@ -14,6 +14,7 @@ type Config struct {
 
 	GitHubWebhookSecret string
 	GitHubToken         string
+	GitHubAPIBase       string
 
 	DailyBudgetCNY float64
 	WorkerCount    int
@@ -28,6 +29,7 @@ func Load() Config {
 		HTTPAddr:            getEnv("HTTP_ADDR", ":8080"),
 		GitHubWebhookSecret: getEnv("GITHUB_WEBHOOK_SECRET", ""),
 		GitHubToken:         getEnv("GITHUB_TOKEN", ""),
+		GitHubAPIBase:       getEnv("GITHUB_API_BASE", "https://api.github.com"),
 		DailyBudgetCNY:      getEnvFloat("DAILY_BUDGET_CNY", 3),
 		WorkerCount:         getEnvInt("WORKER_COUNT", 4),
 		LogLevel:            getEnv("LOG_LEVEL", "info"),

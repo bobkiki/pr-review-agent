@@ -6,28 +6,51 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"os"
 	"time"
 
 	"github.com/redis/go-redis/v9"
 	"gorm.io/gorm"
 
 	reviewerv1 "github.com/bobkiki/pr-review-agent/gateway-go/gen/reviewer/v1"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/github"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/lease"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/model"
 	"github.com/bobkiki/pr-review-agent/gateway-go/internal/preempt"
+	"github.com/bobkiki/pr-review-agent/gateway-go/internal/review"
 )
 
-// Processor 负责执行单个审查任务：调用 Python Agent 的 gRPC 流并回写任务状态。
+type agentOutput struct {
+	findings   []model.ReviewFinding
+	usage      *reviewerv1.TokenUsage
+	summary    string
+	lgtm       bool
+	validLines map[string]map[int]bool
+}
+
+// Processor 负责执行单个审查任务：调用 Python Agent 的 gRPC 流并回写任务状态与 GitHub。
 type Processor struct {
 	db       *gorm.DB
 	agent    reviewerv1.ReviewerClient
 	rdb      *redis.Client
 	registry *preempt.Registry
 	owner    string
+	gh       *github.Client
+	poster   *review.Poster
 }
 
-func NewProcessor(db *gorm.DB, agent reviewerv1.ReviewerClient, rdb *redis.Client, registry *preempt.Registry, owner string) *Processor {
-	return &Processor{db: db, agent: agent, rdb: rdb, registry: registry, owner: owner}
+func NewProcessor(
+	db *gorm.DB,
+	agent reviewerv1.ReviewerClient,
+	rdb *redis.Client,
+	registry *preempt.Registry,
+	owner string,
+	gh *github.Client,
+	poster *review.Poster,
+) *Processor {
+	return &Processor{
+		db: db, agent: agent, rdb: rdb, registry: registry, owner: owner, gh: gh, poster: poster,
+	}
 }
 
 // Process 处理指定任务；状态流转 PENDING -> RUNNING -> COMPLETED/FAILED/SUPERSEDED。
@@ -69,7 +92,19 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 	p.registry.Register(key, task.ID, cancel)
 	defer p.registry.Unregister(key, task.ID)
 
-	findings, usage, err := p.runAgent(execCtx, &task)
+	// 若上游未提供 Diff 路径，尝试从 GitHub API 拉取并落临时文件
+	if p.gh != nil && task.DiffPath == "" {
+		if diff, err := p.gh.FetchPRDiff(execCtx, task.RepoFullName, task.PRNumber); err != nil {
+			slog.Warn("拉取 PR Diff 失败", "task_no", task.TaskNo, "error", err)
+		} else if f, err := os.CreateTemp("", "pr-diff-*.patch"); err == nil {
+			_, _ = f.WriteString(diff)
+			_ = f.Close()
+			task.DiffPath = f.Name()
+			defer os.Remove(f.Name())
+		}
+	}
+
+	out, err := p.runAgent(execCtx, &task)
 	finishedAt := time.Now()
 	durationMS := finishedAt.Sub(startedAt).Milliseconds()
 
@@ -100,20 +135,42 @@ func (p *Processor) Process(ctx context.Context, taskID uint64) error {
 		return nil
 	}
 
+	// 校验行号并回写 GitHub（未配置 token 时跳过）
+	if p.poster != nil {
+		postRes, flags, postErr := p.poster.Post(execCtx, &task, out.summary, out.lgtm, out.findings, out.validLines)
+		if postErr != nil {
+			slog.Warn("回写 GitHub Review 失败", "task_no", task.TaskNo, "error", postErr)
+		} else if !postRes.Skipped {
+			slog.Info("已回写 GitHub Review",
+				"task_no", task.TaskNo,
+				"inline", postRes.InlineCount,
+				"downgraded", postRes.DowngradedCount,
+				"fallback", postRes.Fallback,
+			)
+		}
+		for i := range out.findings {
+			if i < len(flags) {
+				out.findings[i].PostedInline = flags[i]
+			}
+		}
+	}
+
 	updates := map[string]any{
 		"status":      model.TaskCompleted,
 		"finished_at": finishedAt,
 		"duration_ms": durationMS,
+		"summary":     out.summary,
+		"lgtm":        out.lgtm,
 	}
-	if usage != nil {
-		updates["input_tokens"] = usage.GetInputTokens()
-		updates["output_tokens"] = usage.GetOutputTokens()
-		updates["cost_cny"] = usage.GetCostCny()
+	if out.usage != nil {
+		updates["input_tokens"] = out.usage.GetInputTokens()
+		updates["output_tokens"] = out.usage.GetOutputTokens()
+		updates["cost_cny"] = out.usage.GetCostCny()
 	}
 
 	err = p.db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if len(findings) > 0 {
-			if err := tx.Create(&findings).Error; err != nil {
+		if len(out.findings) > 0 {
+			if err := tx.Create(&out.findings).Error; err != nil {
 				return fmt.Errorf("保存缺陷记录失败: %w", err)
 			}
 		}
@@ -145,9 +202,9 @@ func (p *Processor) isSuperseded(ctx context.Context, taskID uint64) bool {
 	return cur.Status == model.TaskSuperseded
 }
 
-func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]model.ReviewFinding, *reviewerv1.TokenUsage, error) {
+func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) (agentOutput, error) {
 	if p.agent == nil {
-		return nil, nil, errors.New("Agent gRPC 客户端未初始化")
+		return agentOutput{}, errors.New("Agent gRPC 客户端未初始化")
 	}
 
 	stream, err := p.agent.StartReview(ctx, &reviewerv1.StartReviewRequest{
@@ -160,11 +217,10 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 		Model:         task.Model,
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("调用 Agent 失败: %w", err)
+		return agentOutput{}, fmt.Errorf("调用 Agent 失败: %w", err)
 	}
 
-	var findings []model.ReviewFinding
-	var usage *reviewerv1.TokenUsage
+	out := agentOutput{validLines: map[string]map[int]bool{}}
 
 	for {
 		ev, err := stream.Recv()
@@ -172,7 +228,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 			break
 		}
 		if err != nil {
-			return nil, nil, fmt.Errorf("接收 Agent 事件流失败: %w", err)
+			return agentOutput{}, fmt.Errorf("接收 Agent 事件流失败: %w", err)
 		}
 
 		switch payload := ev.GetPayload().(type) {
@@ -181,8 +237,18 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 		case *reviewerv1.ReviewEvent_ToolCall:
 			slog.Info("tool_call", "task_no", task.TaskNo, "tool", payload.ToolCall.GetToolName())
 		case *reviewerv1.ReviewEvent_FinalReview:
-			for _, f := range payload.FinalReview.GetFindings() {
-				findings = append(findings, model.ReviewFinding{
+			final := payload.FinalReview
+			out.summary = final.GetSummary()
+			out.lgtm = final.GetLgtm()
+			for path, set := range final.GetValidRightLines() {
+				lines := make(map[int]bool, len(set.GetLines()))
+				for _, ln := range set.GetLines() {
+					lines[int(ln)] = true
+				}
+				out.validLines[path] = lines
+			}
+			for _, f := range final.GetFindings() {
+				out.findings = append(out.findings, model.ReviewFinding{
 					TaskID:     task.ID,
 					FilePath:   f.GetFilePath(),
 					Line:       int(f.GetLine()),
@@ -196,7 +262,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 				})
 			}
 		case *reviewerv1.ReviewEvent_TokenUsage:
-			usage = payload.TokenUsage
+			out.usage = payload.TokenUsage
 		case *reviewerv1.ReviewEvent_Error:
 			if payload.Error.GetMessage() != "" {
 				slog.Warn("agent error", "task_no", task.TaskNo, "message", payload.Error.GetMessage())
@@ -204,7 +270,7 @@ func (p *Processor) runAgent(ctx context.Context, task *model.ReviewTask) ([]mod
 		}
 	}
 
-	return findings, usage, nil
+	return out, nil
 }
 
 func defaultString(v, fallback string) string {

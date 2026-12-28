@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2.1–M2.5 完成。下一步：M2.6。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。下一步：M3.1。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -79,7 +79,7 @@ flowchart LR
 - [x] **2.5 LangGraph 状态图编排与 Checkpoint 持久化**
   - 构建显式 `StateGraph`：`Preprocess` -> `ContextExplorer`（按需调工具，硬限制 `max_tool_rounds = 6` + 重复调用结果缓存）-> `DraftReviewer`（Pydantic 结构化输出缺陷候选集）-> `CriticFilter`（反思剔除低置信度猜测与纯命名风格废话，无实质问题输出 `LGTM`）。
   - 挂载 `PostgresSaver` 将节点状态持久化至复用库，并封装 LLM 调用指数退避重试与备用模型 Fallback。
-- [ ] **2.6 GitHub PR Review 精准回写与行号越界降级（Go 侧）**
+- [x] **2.6 GitHub PR Review 精准回写与行号越界降级（Go 侧）**
   - Go 收到 Python 返回的结构化结果后，校验每条评论行号是否在合法 Diff Hunk 集合内：命中则构造行级 Inline Comment（含一键采纳 `suggestion` 代码块），未命中则自动降级归入 PR 顶部 Summary 报告，彻底规避 GitHub API `422` 整单报错。
 
 * **🎯 阶段验收标准（DoD）**：**MVP 里程碑达成！** 通过 Cloudflare Tunnel / ngrok 挂载到你自己的真实 GitHub 测试仓库，故意提一个包含“硬编码假密钥 + 未关闭资源/空指针隐患”的 PR，系统自动完成本地脱敏告警、跨文件追踪并在 GitHub PR 具体代码行下写出高质量评论。

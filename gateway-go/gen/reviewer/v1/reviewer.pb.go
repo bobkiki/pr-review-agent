@@ -574,12 +574,14 @@ func (x *ToolResult) GetIsError() bool {
 }
 
 type FinalReview struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Summary       string                 `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
-	Findings      []*ReviewFinding       `protobuf:"bytes,2,rep,name=findings,proto3" json:"findings,omitempty"`
-	Lgtm          bool                   `protobuf:"varint,3,opt,name=lgtm,proto3" json:"lgtm,omitempty"` // 无实质缺陷时为 true
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	Summary  string                 `protobuf:"bytes,1,opt,name=summary,proto3" json:"summary,omitempty"`
+	Findings []*ReviewFinding       `protobuf:"bytes,2,rep,name=findings,proto3" json:"findings,omitempty"`
+	Lgtm     bool                   `protobuf:"varint,3,opt,name=lgtm,proto3" json:"lgtm,omitempty"` // 无实质缺陷时为 true
+	// 每个文件允许挂载 GitHub 行级评论的合法右侧行号集合
+	ValidRightLines map[string]*ValidLineSet `protobuf:"bytes,4,rep,name=valid_right_lines,json=validRightLines,proto3" json:"valid_right_lines,omitempty" protobuf_key:"bytes,1,opt,name=key" protobuf_val:"bytes,2,opt,name=value"`
+	unknownFields   protoimpl.UnknownFields
+	sizeCache       protoimpl.SizeCache
 }
 
 func (x *FinalReview) Reset() {
@@ -633,6 +635,57 @@ func (x *FinalReview) GetLgtm() bool {
 	return false
 }
 
+func (x *FinalReview) GetValidRightLines() map[string]*ValidLineSet {
+	if x != nil {
+		return x.ValidRightLines
+	}
+	return nil
+}
+
+type ValidLineSet struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Lines         []int32                `protobuf:"varint,1,rep,packed,name=lines,proto3" json:"lines,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ValidLineSet) Reset() {
+	*x = ValidLineSet{}
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ValidLineSet) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ValidLineSet) ProtoMessage() {}
+
+func (x *ValidLineSet) ProtoReflect() protoreflect.Message {
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ValidLineSet.ProtoReflect.Descriptor instead.
+func (*ValidLineSet) Descriptor() ([]byte, []int) {
+	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ValidLineSet) GetLines() []int32 {
+	if x != nil {
+		return x.Lines
+	}
+	return nil
+}
+
 type ReviewFinding struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	FilePath      string                 `protobuf:"bytes,1,opt,name=file_path,json=filePath,proto3" json:"file_path,omitempty"`
@@ -650,7 +703,7 @@ type ReviewFinding struct {
 
 func (x *ReviewFinding) Reset() {
 	*x = ReviewFinding{}
-	mi := &file_reviewer_v1_reviewer_proto_msgTypes[7]
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[8]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -662,7 +715,7 @@ func (x *ReviewFinding) String() string {
 func (*ReviewFinding) ProtoMessage() {}
 
 func (x *ReviewFinding) ProtoReflect() protoreflect.Message {
-	mi := &file_reviewer_v1_reviewer_proto_msgTypes[7]
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[8]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -675,7 +728,7 @@ func (x *ReviewFinding) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewFinding.ProtoReflect.Descriptor instead.
 func (*ReviewFinding) Descriptor() ([]byte, []int) {
-	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{7}
+	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{8}
 }
 
 func (x *ReviewFinding) GetFilePath() string {
@@ -753,7 +806,7 @@ type TokenUsage struct {
 
 func (x *TokenUsage) Reset() {
 	*x = TokenUsage{}
-	mi := &file_reviewer_v1_reviewer_proto_msgTypes[8]
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[9]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -765,7 +818,7 @@ func (x *TokenUsage) String() string {
 func (*TokenUsage) ProtoMessage() {}
 
 func (x *TokenUsage) ProtoReflect() protoreflect.Message {
-	mi := &file_reviewer_v1_reviewer_proto_msgTypes[8]
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[9]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -778,7 +831,7 @@ func (x *TokenUsage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use TokenUsage.ProtoReflect.Descriptor instead.
 func (*TokenUsage) Descriptor() ([]byte, []int) {
-	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{8}
+	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{9}
 }
 
 func (x *TokenUsage) GetInputTokens() int64 {
@@ -820,7 +873,7 @@ type ReviewError struct {
 
 func (x *ReviewError) Reset() {
 	*x = ReviewError{}
-	mi := &file_reviewer_v1_reviewer_proto_msgTypes[9]
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[10]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -832,7 +885,7 @@ func (x *ReviewError) String() string {
 func (*ReviewError) ProtoMessage() {}
 
 func (x *ReviewError) ProtoReflect() protoreflect.Message {
-	mi := &file_reviewer_v1_reviewer_proto_msgTypes[9]
+	mi := &file_reviewer_v1_reviewer_proto_msgTypes[10]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -845,7 +898,7 @@ func (x *ReviewError) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReviewError.ProtoReflect.Descriptor instead.
 func (*ReviewError) Descriptor() ([]byte, []int) {
-	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{9}
+	return file_reviewer_v1_reviewer_proto_rawDescGZIP(), []int{10}
 }
 
 func (x *ReviewError) GetCode() string {
@@ -913,11 +966,17 @@ const file_reviewer_v1_reviewer_proto_rawDesc = "" +
 	"\ttool_name\x18\x02 \x01(\tR\btoolName\x12\x1f\n" +
 	"\vresult_json\x18\x03 \x01(\tR\n" +
 	"resultJson\x12\x19\n" +
-	"\bis_error\x18\x04 \x01(\bR\aisError\"s\n" +
+	"\bis_error\x18\x04 \x01(\bR\aisError\"\xad\x02\n" +
 	"\vFinalReview\x12\x18\n" +
 	"\asummary\x18\x01 \x01(\tR\asummary\x126\n" +
 	"\bfindings\x18\x02 \x03(\v2\x1a.reviewer.v1.ReviewFindingR\bfindings\x12\x12\n" +
-	"\x04lgtm\x18\x03 \x01(\bR\x04lgtm\"\x93\x02\n" +
+	"\x04lgtm\x18\x03 \x01(\bR\x04lgtm\x12Y\n" +
+	"\x11valid_right_lines\x18\x04 \x03(\v2-.reviewer.v1.FinalReview.ValidRightLinesEntryR\x0fvalidRightLines\x1a]\n" +
+	"\x14ValidRightLinesEntry\x12\x10\n" +
+	"\x03key\x18\x01 \x01(\tR\x03key\x12/\n" +
+	"\x05value\x18\x02 \x01(\v2\x19.reviewer.v1.ValidLineSetR\x05value:\x028\x01\"$\n" +
+	"\fValidLineSet\x12\x14\n" +
+	"\x05lines\x18\x01 \x03(\x05R\x05lines\"\x93\x02\n" +
 	"\rReviewFinding\x12\x1b\n" +
 	"\tfile_path\x18\x01 \x01(\tR\bfilePath\x12\x12\n" +
 	"\x04line\x18\x02 \x01(\x05R\x04line\x12\x12\n" +
@@ -965,7 +1024,7 @@ func file_reviewer_v1_reviewer_proto_rawDescGZIP() []byte {
 }
 
 var file_reviewer_v1_reviewer_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_reviewer_v1_reviewer_proto_msgTypes = make([]protoimpl.MessageInfo, 10)
+var file_reviewer_v1_reviewer_proto_msgTypes = make([]protoimpl.MessageInfo, 12)
 var file_reviewer_v1_reviewer_proto_goTypes = []any{
 	(Severity)(0),              // 0: reviewer.v1.Severity
 	(*StartReviewRequest)(nil), // 1: reviewer.v1.StartReviewRequest
@@ -975,9 +1034,11 @@ var file_reviewer_v1_reviewer_proto_goTypes = []any{
 	(*ToolCall)(nil),           // 5: reviewer.v1.ToolCall
 	(*ToolResult)(nil),         // 6: reviewer.v1.ToolResult
 	(*FinalReview)(nil),        // 7: reviewer.v1.FinalReview
-	(*ReviewFinding)(nil),      // 8: reviewer.v1.ReviewFinding
-	(*TokenUsage)(nil),         // 9: reviewer.v1.TokenUsage
-	(*ReviewError)(nil),        // 10: reviewer.v1.ReviewError
+	(*ValidLineSet)(nil),       // 8: reviewer.v1.ValidLineSet
+	(*ReviewFinding)(nil),      // 9: reviewer.v1.ReviewFinding
+	(*TokenUsage)(nil),         // 10: reviewer.v1.TokenUsage
+	(*ReviewError)(nil),        // 11: reviewer.v1.ReviewError
+	nil,                        // 12: reviewer.v1.FinalReview.ValidRightLinesEntry
 }
 var file_reviewer_v1_reviewer_proto_depIdxs = []int32{
 	2,  // 0: reviewer.v1.StartReviewRequest.byok:type_name -> reviewer.v1.ByokCredential
@@ -985,17 +1046,19 @@ var file_reviewer_v1_reviewer_proto_depIdxs = []int32{
 	5,  // 2: reviewer.v1.ReviewEvent.tool_call:type_name -> reviewer.v1.ToolCall
 	6,  // 3: reviewer.v1.ReviewEvent.tool_result:type_name -> reviewer.v1.ToolResult
 	7,  // 4: reviewer.v1.ReviewEvent.final_review:type_name -> reviewer.v1.FinalReview
-	9,  // 5: reviewer.v1.ReviewEvent.token_usage:type_name -> reviewer.v1.TokenUsage
-	10, // 6: reviewer.v1.ReviewEvent.error:type_name -> reviewer.v1.ReviewError
-	8,  // 7: reviewer.v1.FinalReview.findings:type_name -> reviewer.v1.ReviewFinding
-	0,  // 8: reviewer.v1.ReviewFinding.severity:type_name -> reviewer.v1.Severity
-	1,  // 9: reviewer.v1.Reviewer.StartReview:input_type -> reviewer.v1.StartReviewRequest
-	3,  // 10: reviewer.v1.Reviewer.StartReview:output_type -> reviewer.v1.ReviewEvent
-	10, // [10:11] is the sub-list for method output_type
-	9,  // [9:10] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	10, // 5: reviewer.v1.ReviewEvent.token_usage:type_name -> reviewer.v1.TokenUsage
+	11, // 6: reviewer.v1.ReviewEvent.error:type_name -> reviewer.v1.ReviewError
+	9,  // 7: reviewer.v1.FinalReview.findings:type_name -> reviewer.v1.ReviewFinding
+	12, // 8: reviewer.v1.FinalReview.valid_right_lines:type_name -> reviewer.v1.FinalReview.ValidRightLinesEntry
+	0,  // 9: reviewer.v1.ReviewFinding.severity:type_name -> reviewer.v1.Severity
+	8,  // 10: reviewer.v1.FinalReview.ValidRightLinesEntry.value:type_name -> reviewer.v1.ValidLineSet
+	1,  // 11: reviewer.v1.Reviewer.StartReview:input_type -> reviewer.v1.StartReviewRequest
+	3,  // 12: reviewer.v1.Reviewer.StartReview:output_type -> reviewer.v1.ReviewEvent
+	12, // [12:13] is the sub-list for method output_type
+	11, // [11:12] is the sub-list for method input_type
+	11, // [11:11] is the sub-list for extension type_name
+	11, // [11:11] is the sub-list for extension extendee
+	0,  // [0:11] is the sub-list for field type_name
 }
 
 func init() { file_reviewer_v1_reviewer_proto_init() }
@@ -1017,7 +1080,7 @@ func file_reviewer_v1_reviewer_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_reviewer_v1_reviewer_proto_rawDesc), len(file_reviewer_v1_reviewer_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   10,
+			NumMessages:   12,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

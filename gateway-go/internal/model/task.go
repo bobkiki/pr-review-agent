@@ -50,6 +50,9 @@ type ReviewTask struct {
 	OutputTokens int64   `gorm:"not null;default:0"`
 	CostCNY      float64 `gorm:"type:numeric(12,6);not null;default:0"`
 
+	Summary string `gorm:"type:text"`
+	LGTM    bool   `gorm:"not null;default:false"`
+
 	ErrorMessage string `gorm:"type:text"`
 
 	StartedAt  *time.Time

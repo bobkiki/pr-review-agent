@@ -61,6 +61,12 @@ message FinalReview {
   string summary = 1;
   repeated ReviewFinding findings = 2;
   bool lgtm = 3; // 无实质缺陷时为 true
+  // 每个文件允许挂载 GitHub 行级评论的合法右侧行号集合
+  map<string, ValidLineSet> valid_right_lines = 4;
+}
+
+message ValidLineSet {
+  repeated int32 lines = 1;
 }
 
 message ReviewFinding {

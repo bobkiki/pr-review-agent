@@ -1,0 +1,47 @@
+name: pr-review-agent-dev
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: pr-review-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-pr_review}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-pr_review}
+      POSTGRES_DB: ${POSTGRES_DB:-pr_review}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pg_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-pr_review} -d ${POSTGRES_DB:-pr_review}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - dev
+
+  redis:
+    image: redis:7-alpine
+    container_name: pr-review-redis
+    restart: unless-stopped
+    command: ["redis-server", "--appendonly", "yes"]
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    networks:
+      - dev
+
+volumes:
+  pg_data:
+  redis_data:
+
+networks:
+  dev:
+    driver: bridge

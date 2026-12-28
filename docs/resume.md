@@ -30,7 +30,7 @@
 - 基于 **MCP 标准协议** 实现 4 个只读代码工具（按行读文件、符号引用检索、符号定义、Git 历史），配合工具缓存、最大轮数硬限制、结果截断，让 Agent 按需获取跨文件上下文；已实现行号合法性校验与 Suggested Change 行级回写，422 时自动降级摘要。
 - 设计 **Draft + Critic 双阶段反思降噪**：结合 LLM Critic 与确定性规则（置信度阈值、丢弃风格/命名类、去重、安全告警必留），过滤吹毛求疵与无证据猜测。
 - 构建 **49 条真实历史 Bug 修复离线评测集**（click / requests / werkzeug / itsdangerous / markupsafe）：反向修复 Diff 模拟引入 Bug 的 PR，Ground Truth 为真实修复文件/行号与 Commit 根因；实现 Baseline（单次裸塞 Diff）vs Full Agent 自动化 Eval 流水线，输出 Recall、Precision、耗时与单次成本。
-- 在 10 条真实样本子集上完成真实 LLM 对比评测：调优 Critic（注入 Diff 证据、未明确拒绝默认保留、阈值 0.5、输出逐条决策诊断）后，Full Agent Recall 从 40% 提升至 **90.0%**（Baseline 80.0%），双方 Precision 均为 **100.0%**，验证了反思降噪与跨文件探索的收益；下一步扩至 49 条全量评测。
+- 完成 **49 条真实历史 Bug 修复样本的全量真实 LLM 对比评测**（官方 DeepSeek `deepseek-chat`，0 错误）：Baseline Recall 81.6% / Precision 95.8% / 单次成本 ¥0.00395，Full Agent Recall 75.5% / Precision 92.8% / 单次成本 ¥0.01805；通过 Critic 决策诊断定位到 Full Agent 10 条样本为 Draft 阶段 0 候选、Critic 仅误杀 3 条，明确了后续提升 Draft 召回与降低误报的优化方向。
 - 接入 **Langfuse 可观测 Trace**：根 Trace → 图节点 Span → LLM Generation / MCP Tool Span，记录 Token、耗时、错误与 `findings_count` score；未配置 Key 自动降级 No-op，上报前统一脱敏。
 - 成本与可靠性：LLM 客户端支持结构化输出校验、JSON 修复、指数退避重试与备用模型 Fallback；网关侧 Redis + Lua 令牌桶限流与每日预算硬熔断，防止 Agent 循环或异常流量导致账单失控。
 - 工程闭环：Go 网关 + Docker 隔离沙箱（断网/限资源/只读挂载）执行单测并把失败堆栈回喂 Agent；SSE 实时思考流 + `Last-Event-ID` 断线补发；Web 观测台支持游客只读与 BYOK 内存透传。

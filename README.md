@@ -190,25 +190,25 @@ export LLM_API_KEY=... LLM_BASE_URL=... LLM_MODEL=...
 
 对比实验：**Baseline（单次裸塞 Diff）** vs **Full Agent（脱敏 + 跨文件 MCP 工具 + Draft + Critic 反思）**，输出 Recall、Precision、平均耗时、平均 Token 与单次成本，自动生成 Markdown/JSON 报告到 `eval/results/`。
 
-### 真实 LLM 评测结果（10 条子集，Critic 调优后最新）
+### 真实 LLM 全量评测结果（49 条）
 
-使用 pi 当前 DeepSeek 兼容接口（`workbuddy-ai/deepseek-v4.1-flash-sg`，`reasoning_effort=low`，失败不重试、单样本硬超时 120s）在 click 仓库前 10 条真实 Bug 修复样本上运行 `--limit 10`：
+数据集：`agent-py/eval/dataset/samples.jsonl`，来自 click / requests / werkzeug / itsdangerous / markupsafe 共 5 个仓库的 49 条真实历史 Bug 修复 Commit；使用官方 DeepSeek API（`deepseek-chat`，`https://api.deepseek.com/v1`，失败不重试、单样本硬超时 120s）跑全量 `both` 模式：
 
-| 指标 | Baseline（单次裸塞 Diff） | Full Agent（跨文件工具 + Critic） |
-| --- | --- | --- |
-| 样本数 | 10 | 10 |
-| 检出率 Recall（命中样本 / 总样本） | **80.0%**（8/10） | **90.0%**（9/10） |
-| 有效率 Precision（命中预测 / 总预测） | **100.0%**（10/10） | **100.0%**（11/11） |
-| 命中样本数 | 8 | 9 |
-| 平均耗时（秒） | 24.47 | 34.65 |
-| 平均输入 Tokens | 670 | 8,849 |
-| 平均输出 Tokens | 7,013 | 7,724 |
-| 单次平均成本（¥，估算） | ¥0.0574 | ¥0.0795 |
-| 错误数 | 0 | 0 |
+| 指标 | Baseline（单次裸塞 Diff） | Full Agent（跨文件工具 + Critic） | 变化 |
+| --- | --- | --- | --- |
+| 样本数 | 49 | 49 | — |
+| 检出率 Recall（命中样本 / 总样本） | **81.6%**（40/49） | **75.5%**（37/49） | -6.1pp |
+| 有效率 Precision（命中预测 / 总预测） | **95.8%**（68/71） | **92.8%**（64/69） | -3.0pp |
+| 命中样本数 | 40 | 37 | -3 |
+| 平均耗时（秒） | 1.67 | 5.25 | +213.5% |
+| 平均输入 Tokens | 576 | 5,968 | +936.7% |
+| 平均输出 Tokens | 350 | 764 | +118.0% |
+| 单次平均成本（¥，估算） | ¥0.00395 | ¥0.01805 | +356.4% |
+| 错误数 | 0 | 0 | — |
 
-**结果分析**：调优 Critic（把已脱敏 Diff 一并交给 Critic 判断、未明确 `keep=false` 默认保留、置信度阈值由 0.75 调整为 0.5、输出逐条 `critic_decisions` 诊断）后，Full Agent 在保持 100% Precision 的同时 Recall 达到 **90.0%**，相对 Baseline 提升 **+10pp**；平均耗时与单次成本仍高于 Baseline，体现跨文件探索与反思的价值与成本权衡。当前仅为 10 条子集阶段性真实数据，完整 49 条全量评测待更稳定端点下补跑。结果文件：`agent-py/eval/results/eval-20261229-013315-subset10-critic-v3.{md,json}`（已 gitignore）。
+**结果分析**：本次全量 49 条样本 **0 错误**。Full Agent 平均执行约 2.04 轮跨文件工具调用；Critic 诊断显示 72 条候选中仅 3 条被 Critic 明确丢弃（其余 69 条保留），因此召回略低于 Baseline 的主要原因不是 Critic 误杀，而是 **10 条样本 Draft 阶段本身输出 0 条候选**；同时 Full Agent 有 5 条误报导致 Precision 略低。Baseline 在这类单文件小 Bug 样本上已很强且单次成本仅约 ¥0.004、耗时约 1.7s；Full Agent 的跨文件探索与反思在复杂 PR 上更有价值，但当前在这批样本上成本约为 Baseline 的 4.6 倍、耗时约 3.1 倍。后续优化重点：提升 Draft 阶段召回、降低误报，并针对复杂多文件 PR 扩充评测集。结果文件：`agent-py/eval/results/eval-20261229-014307-full-49-real.{md,json}`（已 gitignore）。
 
-> 说明：评测流水线与数据集已就绪，Fake LLM 下的端到端流水线由单测覆盖。
+> 说明：评测流水线、数据集与报告生成已就绪，Fake LLM 下的端到端流水线由单测覆盖。
 
 ## 压测结果（实测）
 

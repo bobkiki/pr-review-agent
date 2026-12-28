@@ -35,8 +35,10 @@ trap cleanup EXIT
 
 echo "[1/5] 构建二进制与启动模拟 Agent ..."
 (cd "$ROOT/gateway-go" && go build -o "$TMP/gateway" ./cmd/gateway && go build -o "$TMP/loadtest" ./cmd/loadtest)
-(cd "$ROOT/agent-py" && PYTHONPATH=gen PR_REVIEW_MOCK=1 .venv/bin/python server.py --host 127.0.0.1 --port "$AGENT_PORT" --event-count 1 --interval 0 > "$TMP/agent.log" 2>&1) &
+cd "$ROOT/agent-py"
+env PYTHONPATH=gen PR_REVIEW_MOCK=1 .venv/bin/python server.py --host 127.0.0.1 --port "$AGENT_PORT" --event-count 1 --interval 0 > "$TMP/agent.log" 2>&1 &
 AGENT_PID=$!
+cd "$ROOT"
 sleep 1
 
 echo "[2/5] 启动网关（端口 :${GW_PORT}）..."

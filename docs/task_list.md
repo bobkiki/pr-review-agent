@@ -1,5 +1,7 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
+> **当前进度（2026-12-28）**：M0 全部完成；M1.1–M1.4 完成；M1.5（结构化日志与全局脱敏中间件）待做。最近提交：`899d787`。
+
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
 ## 推进路线总览
@@ -20,13 +22,13 @@ flowchart LR
 ## Milestone 0：基础环境与双栈工程骨架初始化（预计 2 天）
 
 ### 任务列表
-- [ ] **0.1 本机开发环境就绪检查**
+- [x] **0.1 本机开发环境就绪检查**
   - 确认安装并配置 `Go 1.23+`、`Python 3.12+`（推荐使用 `uv` 管理虚拟环境）、`Docker Desktop`、`protoc`（Protobuf 编译器）与 `ripgrep`。
   - 配置 `.gitignore` 与 `gitleaks` 预提交检查，建立 `.env.example` 模板（严禁真实 Key 入库）。
-- [ ] **0.2 Monorepo 目录规范与本地基础设施编排**
+- [x] **0.2 Monorepo 目录规范与本地基础设施编排**
   - 初始化统一工程目录：`gateway-go/`（Go 网关与调度）、`agent-py/`（Python Agent 与评测）、`proto/`（跨语言接口契约）、`deploy/`（容器编排）、`web/`（极简观测面板）。
   - 编写本地开发 `docker-compose.dev.yml`，一键启动 `PostgreSQL 16` 与 `Redis 7`，配置健康检查与数据卷持久化。
-- [ ] **0.3 定义 gRPC 流式契约并跑通跨语言 Hello World**
+- [x] **0.3 定义 gRPC 流式契约并跑通跨语言 Hello World**
   - 编写 `proto/reviewer/v1/reviewer.proto`：定义 `StartReview` 请求（仓库信息、Commit SHA、Diff 路径、可选 BYOK 内存凭证）与 `Server Streaming` 响应事件流（思考步骤、工具调用、最终缺陷列表、Token 用量）。
   - 生成 Go Client 与 Python Async gRPC Server 桩代码，验证**流式消息推送**以及 **Go 侧主动 `context.Cancel()` 时 Python 侧能立即感知并终止协程**。
 
@@ -38,16 +40,16 @@ flowchart LR
 ## Milestone 1：Go 网关接入层与异步调度底座（P0 上半场，预计 4 天）
 
 ### 任务列表
-- [ ] **1.1 核心数据库表结构设计与迁移**
+- [x] **1.1 核心数据库表结构设计与迁移**
   - 使用 GORM 定义并自动迁移核心表：`review_tasks`（任务状态机：`PENDING` / `RUNNING` / `COMPLETED` / `FAILED` / `SUPERSEDED` / `PENDING_APPROVAL`、耗时与 Token 统计）、`review_findings`（结构化缺陷记录与行号位置）。
-- [ ] **1.2 GitHub Webhook 安全接入网关**
+- [x] **1.2 GitHub Webhook 安全接入网关**
   - 实现 `POST /api/v1/webhooks/github` 接口，编写 `HMAC-SHA256` 签名校验中间件（不合法直接 `401`）。
   - 基于 `X-GitHub-Delivery` 实现 Redis `SETNX`（24h TTL）防重放幂等校验。
   - 过滤非目标事件，仅放行 PR 的 `opened`、`synchronize`、`reopened`（以及评论区的 `/review` 审批指令）；公开仓库外部 Fork PR 默认落库为 `PENDING_APPROVAL`。
-- [ ] **1.3 Redis Stream 异步任务队列与 Worker 协程池**
+- [x] **1.3 Redis Stream 异步任务队列与 Worker 协程池**
   - 网关验签落库后将任务推入 `Redis Stream`，确保接口 **50ms 内返回 `202 Accepted`**。
   - 编写 Go 后台消费者组（Consumer Group）与固定大小 Worker 池，支持进程收到 `SIGINT`/`SIGTERM` 时的**优雅停机（Graceful Shutdown）**。
-- [ ] **1.4 同 PR 并发抢占取消与心跳租约**
+- [x] **1.4 同 PR 并发抢占取消与心跳租约**
   - 维护 `repo_full_name + pr_number` 的活跃任务句柄与 Redis 状态标记：当同一 PR 推送新 Commit 时，立即触发旧任务的 `CancelFunc` 中断下游 gRPC 流，将旧任务标记为 `SUPERSEDED`。
   - 实现任务执行期 Redis 心跳续约（Lease），防止进程异常崩溃留下永久 `RUNNING` 僵尸任务。
 - [ ] **1.5 结构化日志与全局密钥脱敏中间件**

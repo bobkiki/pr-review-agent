@@ -72,10 +72,15 @@ class LLMClient:
         self.fallback_model = fallback_model
         self.max_retries = max(1, max_retries)
         self.backoff_base = backoff_base
+        self.reasoning_effort = os.environ.get("LLM_REASONING_EFFORT") or None
         self.client = client or AsyncOpenAI(api_key=api_key, base_url=base_url, timeout=timeout, max_retries=0)
 
     @classmethod
-    def from_env(cls) -> "LLMClient":
+    def from_env(
+        cls,
+        max_retries: int | None = None,
+        timeout: float | None = None,
+    ) -> "LLMClient":
         api_key = os.environ.get("LLM_API_KEY", "")
         if not api_key:
             raise LLMError("未设置 LLM_API_KEY")
@@ -84,18 +89,23 @@ class LLMClient:
             base_url=os.environ.get("LLM_BASE_URL", "https://api.deepseek.com/v1"),
             model=os.environ.get("LLM_MODEL", "deepseek-chat"),
             fallback_model=os.environ.get("LLM_FALLBACK_MODEL") or None,
+            timeout=timeout if timeout is not None else float(os.environ.get("LLM_TIMEOUT_SECONDS", "60")),
+            max_retries=max_retries if max_retries is not None else int(os.environ.get("LLM_MAX_RETRIES", "3")),
         )
 
     async def _chat_with_retry(self, model: str, messages: list[dict[str, str]], temperature: float):
         last_exc: Exception | None = None
         for attempt in range(self.max_retries):
             try:
-                return await self.client.chat.completions.create(
-                    model=model,
-                    messages=messages,
-                    temperature=temperature,
-                    response_format={"type": "json_object"},
-                )
+                kwargs = {
+                    "model": model,
+                    "messages": messages,
+                    "temperature": temperature,
+                    "response_format": {"type": "json_object"},
+                }
+                if self.reasoning_effort:
+                    kwargs["reasoning_effort"] = self.reasoning_effort
+                return await self.client.chat.completions.create(**kwargs)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
                 if not _is_retryable(exc) or attempt == self.max_retries - 1:
@@ -166,10 +176,13 @@ class LLMClient:
             models.append(self.fallback_model)
 
         last_exc: Exception | None = None
-        for candidate in models:
+        for idx, candidate in enumerate(models):
             try:
                 return await self._call_model(candidate, system_prompt, user_prompt, schema, temperature)
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
-                logger.warning("模型 %s 调用失败，尝试下一个模型：%s", candidate, exc)
+                if idx + 1 < len(models):
+                    logger.warning("模型 %s 调用失败，尝试下一个模型：%s", candidate, exc)
+                else:
+                    logger.warning("模型 %s 调用失败：%s", candidate, exc)
         raise LLMError(f"所有模型调用均失败：{last_exc}") from last_exc

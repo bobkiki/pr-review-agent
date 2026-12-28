@@ -219,6 +219,8 @@ class EvalConfig:
     max_tool_rounds: int = 4
     input_price_per_million: float = 2.0
     output_price_per_million: float = 8.0
+    # 单次评测调用的硬超时（秒），0 表示不限制；超时按样本错误记录并继续下一条
+    sample_timeout_sec: float = 120.0
 
 
 @dataclass
@@ -249,9 +251,14 @@ async def run_eval(
     full_records: list[SampleMetrics] = []
     sample_results: list[dict[str, Any]] = []
 
+    async def call_with_timeout(coro):
+        if cfg.sample_timeout_sec and cfg.sample_timeout_sec > 0:
+            return await asyncio.wait_for(coro, timeout=cfg.sample_timeout_sec)
+        return await coro
+
     for idx, sample in enumerate(samples, 1):
         if progress:
-            progress(f"[{idx}/{len(samples)}] {sample.id} ({sample.repo})")
+            progress(f"[{idx}/{len(samples)}] {sample.id} ({sample.repo})", flush=True)
         entry: dict[str, Any] = {"id": sample.id, "repo": sample.repo, "fix_summary": sample.fix_summary}
 
         if cfg.mode in ("both", "baseline"):
@@ -267,7 +274,9 @@ async def run_eval(
                     session_id=sample.id,
                     tags=["eval", "baseline"],
                 ):
-                    preds, in_tok, out_tok = await run_baseline(sample, traced_llm, model=cfg.model)
+                    preds, in_tok, out_tok = await call_with_timeout(
+                        run_baseline(sample, traced_llm, model=cfg.model)
+                    )
             except Exception as exc:  # noqa: BLE001
                 err = f"{type(exc).__name__}: {exc}"
             elapsed = time.perf_counter() - t0
@@ -296,8 +305,10 @@ async def run_eval(
                     tags=["eval", "full_agent"],
                 ):
                     with workspace_provider.checkout(sample) as ws:
-                        preds, in_tok, out_tok = await run_full_agent(
-                            sample, traced_llm, ws, model=cfg.model, max_tool_rounds=cfg.max_tool_rounds
+                        preds, in_tok, out_tok = await call_with_timeout(
+                            run_full_agent(
+                                sample, traced_llm, ws, model=cfg.model, max_tool_rounds=cfg.max_tool_rounds
+                            )
                         )
             except Exception as exc:  # noqa: BLE001
                 err = f"{type(exc).__name__}: {exc}"
@@ -477,6 +488,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--input-price-per-million", type=float, default=2.0)
     parser.add_argument("--output-price-per-million", type=float, default=8.0)
     parser.add_argument("--tag", default="")
+    parser.add_argument("--max-retries", type=int, default=1, help="单次 LLM 调用最大尝试次数（Eval 默认 1，失败快速跳过）")
+    parser.add_argument("--timeout-seconds", type=float, default=60.0, help="单次 LLM HTTP 超时（秒）")
+    parser.add_argument("--sample-timeout-seconds", type=float, default=120.0, help="单样本单模式硬超时（秒，0 表示不限制）")
     args = parser.parse_args(argv)
 
     samples = load_samples(args.dataset)
@@ -485,7 +499,7 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     try:
-        llm = LLMClient.from_env()
+        llm = LLMClient.from_env(max_retries=args.max_retries, timeout=args.timeout_seconds)
     except Exception as exc:  # noqa: BLE001
         print(f"初始化 LLM 失败：{exc}", file=sys.stderr)
         return 2
@@ -498,6 +512,7 @@ def main(argv: list[str] | None = None) -> int:
         max_tool_rounds=args.max_tool_rounds,
         input_price_per_million=args.input_price_per_million,
         output_price_per_million=args.output_price_per_million,
+        sample_timeout_sec=args.sample_timeout_seconds,
     )
     provider = GitWorkspaceProvider(args.cache_dir)
     result = asyncio.run(run_eval(samples, llm, provider, cfg, progress=print))

@@ -1,6 +1,8 @@
 import asyncio
+import os
 import unittest
 from types import SimpleNamespace
+from unittest import mock
 
 from pydantic import BaseModel
 
@@ -100,6 +102,21 @@ class LLMClientTest(unittest.IsolatedAsyncioTestCase):
         client = LLMClient(api_key="x", model="primary", backoff_base=0.01, client=fake)
         result = await client.complete_json("sys", "user", Out)
         self.assertEqual(result.data.value, "fenced")
+
+    async def test_reasoning_effort_passthrough(self) -> None:
+        fake = FakeOpenAI([_resp('{"ok": true, "value": "low"}')])
+        with mock.patch.dict(os.environ, {"LLM_REASONING_EFFORT": "low"}):
+            client = LLMClient(api_key="x", model="primary", client=fake)
+            result = await client.complete_json("sys", "user", Out)
+        self.assertEqual(result.data.value, "low")
+        self.assertEqual(fake.chat.completions.calls[0].get("reasoning_effort"), "low")
+
+        fake2 = FakeOpenAI([_resp('{"ok": true}')])
+        with mock.patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("LLM_REASONING_EFFORT", None)
+            client2 = LLMClient(api_key="x", model="primary", client=fake2)
+            await client2.complete_json("sys", "user", Out)
+        self.assertNotIn("reasoning_effort", fake2.chat.completions.calls[0])
 
     async def test_all_models_fail(self) -> None:
         fake = FakeOpenAI([RetryableError(500), RetryableError(500)])

@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# 提交前扫描暂存区，防止密钥/凭证入库（需要本机安装 gitleaks）
+set -euo pipefail
+
+if ! command -v gitleaks >/dev/null 2>&1; then
+  echo "[pre-commit] 未检测到 gitleaks，跳过密钥扫描（建议安装：brew install gitleaks）" >&2
+  exit 0
+fi
+
+gitleaks protect --staged --redact --verbose

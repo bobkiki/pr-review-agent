@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+# 每次提交后自动推送到 origin，保证本地与 GitHub 仓库同步
+set -euo pipefail
+
+# 处于 rebase / merge / cherry-pick 等中间状态时不推送
+git_dir="$(git rev-parse --git-dir)"
+for state in rebase-merge rebase-apply MERGE_HEAD CHERRY_PICK_HEAD REVERT_HEAD; do
+  if [ -e "$git_dir/$state" ]; then
+    exit 0
+  fi
+done
+
+branch="$(git symbolic-ref --short -q HEAD || true)"
+if [ -z "$branch" ]; then
+  exit 0
+fi
+
+if git remote get-url origin >/dev/null 2>&1; then
+  echo "[post-commit] 自动推送到 origin/$branch ..."
+  git push -u origin "$branch"
+fi

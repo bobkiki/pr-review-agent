@@ -31,6 +31,12 @@ docker compose -f deploy/docker-compose.dev.yml up -d
 cd gateway-go && go run ./cmd/migrate
 ```
 
+## 运行 Python 单元测试
+
+```bash
+cd agent-py && .venv/bin/python -m unittest discover -s tests -v
+```
+
 ## 运行网关（M1）
 
 ```bash

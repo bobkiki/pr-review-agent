@@ -34,3 +34,8 @@ htmlcov/
 /tmp/
 /logs/
 /workspace/
+
+# Eval 运行产物
+agent-py/eval/.cache/
+agent-py/eval/results/*
+!agent-py/eval/results/.gitkeep

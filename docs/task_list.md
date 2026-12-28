@@ -1,6 +1,6 @@
 # 项目全周期任务拆解清单（Task Breakdown）
 
-> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3.1–M3.4 完成，M3 里程碑全部完成。下一步：M4.1。
+> **当前进度（2026-12-28）**：M0 全部完成；M1 全部完成（含 1.5 结构化日志与全局脱敏）。M2 全部完成，MVP 闭环已跑通（真实 LangGraph 引擎 + 本地假 LLM/GitHub E2E 验证）。M3 全部完成；M4.1 完成（49 条真实历史 Bug 修复样本 + Baseline/Full Agent 评测流水线）。下一步：M4.2。
 
 关联需求文档：[requirements_analysis.md](file:///Users/korbyn/.gemini/antigravity/brain/56d65fa1-a0ce-4832-9088-b43a0ae46920/requirements_analysis.md)
 
@@ -111,7 +111,7 @@ flowchart LR
 ## Milestone 4：离线 Eval 评测、安全部署与简历收官（预计 5~6 天）
 
 ### 任务列表
-- [ ] **4.1 构建客观离线评测集与自动化 Eval 脚本**
+- [x] **4.1 构建客观离线评测集与自动化 Eval 脚本**
   - 从开源或自有仓库收集 30~50 个真实历史 Bug 修复 Commit（提取修复前的 Diff 与仓库快照作为输入，以真实 Bug 所在文件/行与根因为 Ground Truth）。
   - 编写 `agent-py/eval/` 自动化评测流水线，跑出对比实验表：**单次裸塞 Diff 基线（Baseline）** vs **完整版 Agent（跨文件工具 + Critic 反思）** 的 **检出率（Recall）**、**有效率（Precision）**、**平均耗时** 与 **单次成本**。
 - [ ] **4.2 接入可观测 Trace 与网关并发压测**
